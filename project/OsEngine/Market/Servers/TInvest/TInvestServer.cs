@@ -799,6 +799,11 @@ namespace OsEngine.Market.Servers.TInvest
 
         public void GetSecurities()
         {
+            // DIAG-0748: okno zagruzki + generacii. Avtomat start/end na lyubom puti (finally)
+            int diag0748Gen = System.Threading.Interlocked.Increment(ref _diag0748Gen);
+            _diag0748InWindow = true;
+            System.Threading.Interlocked.Exchange(ref _diag0748FastReads, 0);
+            SendLogMessage($"DIAG-0748 load gen {diag0748Gen} start thread={Environment.CurrentManagedThreadId} dict={_securitiesDictionary.Count} risks={_tSecuritiesRiskFutures.Count}", LogMessageType.System);
             try
             {
                 lock (_getSecuritiesLocker)
@@ -978,6 +983,12 @@ namespace OsEngine.Market.Servers.TInvest
                     ServerStatus = ServerConnectStatus.Disconnect;
                     DisconnectEvent?.Invoke();
                 }
+            }
+            finally
+            {
+                // DIAG-0748: konec pokoleniya, scheta slovarey na vyhode
+                _diag0748InWindow = false;
+                SendLogMessage($"DIAG-0748 load gen {diag0748Gen} end thread={Environment.CurrentManagedThreadId} dict={_securitiesDictionary.Count} risks={_tSecuritiesRiskFutures.Count}", LogMessageType.System);
             }
         }
 
@@ -1502,13 +1513,33 @@ namespace OsEngine.Market.Servers.TInvest
         // BUG-0717: читатель на каждом тике сделки (ProcessMarketDataResponse) без лока; все писатели под _getSecuritiesLocker
         private ConcurrentDictionary<string, TinSecuritiesRisksFutures> _tSecuritiesRiskFutures = new ConcurrentDictionary<string, TinSecuritiesRisksFutures>();
 
+        // DIAG-0748 (diag-branch, in PR): diagnostica BUG-0748. Pokoleniya zagruzki + okno + treys bystryh chteniy
+        private static int _diag0748Gen = 0;                     // DIAGO748: nomer pokoleniya GetSecurities
+        private static volatile bool _diag0748InWindow = false;  // DIAGO748: flag okna zagruzki spravochnika
+        private static long _diag0748FastReads = 0;              // DIAGO748: schetchik bystryh chteniy v okne
         private Security GetSecurityByIdFast(string instrumentId)
         {
             Security mySecurity = null;
 
-            if (_securitiesDictionary.TryGetValue(instrumentId, out mySecurity))
+            // DIAG-0748: treys chyatelya v okne zagruzki, kazhdoe 100-e chtenie. Tihij null ostavlyaem tihih
+            if (_diag0748InWindow
+                && System.Threading.Interlocked.Increment(ref _diag0748FastReads) % 100 == 1)
             {
-                return mySecurity;
+                SendLogMessage($"DIAG-0748 fast-read gen={_diag0748Gen} thread={Environment.CurrentManagedThreadId} id={instrumentId}", LogMessageType.System);
+            }
+
+            try
+            {
+                if (_securitiesDictionary.TryGetValue(instrumentId, out mySecurity))
+                {
+                    return mySecurity;
+                }
+            }
+            catch (Exception ex)
+            {
+                // DIAG-0748: sayt chyatelya :1509. Povedenie bez izmeneniy: log so stekom + rethrow
+                SendLogMessage("DIAG-0748 reader :1509 exception: " + ex.ToString(), LogMessageType.Error);
+                throw;
             }
 
             return null;
@@ -4433,6 +4464,9 @@ namespace OsEngine.Market.Servers.TInvest
                     if (security.SecurityType == SecurityType.Futures
                         && newTrade.Price != 0)
                     {
+                        // DIAG-0748: sayt chyatelya :4438 (risk GO). Povedenie bez izmeneniy
+                        try
+                        {
                         TinSecuritiesRisksFutures riskFutures = null;
 
                         if (_tSecuritiesRiskFutures.TryGetValue(security.NameId, out riskFutures) == true)
@@ -4447,6 +4481,13 @@ namespace OsEngine.Market.Servers.TInvest
                             {
                                 security.MarginSell = price * riskFutures.MarginSellCoeffClient;
                             }
+                        }
+                        }
+                        catch (Exception ex)
+                        {
+                            // DIAG-0748: log so stekom i rethrow, simptom ne delayu novym
+                            SendLogMessage("DIAG-0748 reader :4438 exception: " + ex.ToString(), LogMessageType.Error);
+                            throw;
                         }
                     }
                 }
