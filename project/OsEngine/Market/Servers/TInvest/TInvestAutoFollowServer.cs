@@ -447,6 +447,13 @@ namespace OsEngine.Market.Servers.TInvest
 
                 lock (_getSecuritiesLocker)
                 {
+                    // D728 diag: reload cycle open, writer thread captured
+                    Interlocked.Exchange(ref _d728Mutator, Thread.CurrentThread);
+                    _d728CycleOpen = true;
+
+                    SendLogMessage("D728 RELOAD-START preClearCount=" + _securities.Count
+                        + " at=" + DateTime.Now.ToString("HH:mm:ss.fff"), LogMessageType.System);
+
                     List<AfInstrument> instruments = GetInstruments();
 
                     if (instruments == null)
@@ -457,8 +464,12 @@ namespace OsEngine.Market.Servers.TInvest
                         return;
                     }
 
+                    Volatile.Write(ref _d728Phase, 1);   // D728 diag window phase 1: cleared
+
                     _securities.Clear();
                     _securitiesDictionary.Clear();
+
+                    Volatile.Write(ref _d728Phase, 2);   // D728 diag window phase 2: refill
 
                     for (int i = 0; i < instruments.Count; i++)
                     {
@@ -480,6 +491,8 @@ namespace OsEngine.Market.Servers.TInvest
                         }
                     }
 
+                    Volatile.Write(ref _d728Phase, 3);   // D728 diag window phase 3: enrich
+
                     EnrichSecuritiesFromGrpc();
                 }
 
@@ -488,6 +501,13 @@ namespace OsEngine.Market.Servers.TInvest
                     SendLogMessage("Securities loaded. Count: " + " " + _securities.Count, LogMessageType.System);
 
                     SecurityEvent?.Invoke(_securities);
+
+                    // D728 diag: oracle baseline — first publication
+                    _d728PublishedOnce = true;
+                    Interlocked.Increment(ref _d728Pubs);
+
+                    SendLogMessage("D728 PUBLISHED count=" + _securities.Count
+                        + " at=" + DateTime.Now.ToString("HH:mm:ss.fff"), LogMessageType.System);
 
                     GetPortfolios();
                 }
@@ -499,6 +519,18 @@ namespace OsEngine.Market.Servers.TInvest
             catch (Exception ex)
             {
                 SendLogMessage("Autofollow. Error loading instruments. Reconnect the connector " + ex.ToString(), LogMessageType.Error);
+            }
+            finally
+            {
+                // D728 diag: reload window closed — DUMP counters on every cycle end
+                Volatile.Write(ref _d728Phase, 0);
+                Interlocked.Exchange(ref _d728Mutator, null);
+
+                if (_d728CycleOpen)
+                {
+                    _d728CycleOpen = false;
+                    Diag728Dump();
+                }
             }
         }
 
@@ -730,7 +762,7 @@ namespace OsEngine.Market.Servers.TInvest
         {
             Security mySecurity = null;
 
-            if (_securitiesDictionary.TryGetValue(instrumentId, out mySecurity))
+            if (Diag728DictTryGet(instrumentId, out mySecurity))
             {
                 return mySecurity;
             }
@@ -742,16 +774,229 @@ namespace OsEngine.Market.Servers.TInvest
         {
             // у Order нет uid бумаги — матчим по тикеру и классу,
             // фолбэк на тикер (класс мог быть не проставлен)
-            Security security = _securities.Find(s => s.Name == order.SecurityNameCode
+            Security security = Diag728Find(0, "ByOrder:cn", s => s.Name == order.SecurityNameCode
                 && s.NameClass == order.SecurityClassCode);
 
             if (security == null)
             {
-                security = _securities.Find(s => s.Name == order.SecurityNameCode);
+                security = Diag728Find(0, "ByOrder:n", s => s.Name == order.SecurityNameCode);
             }
 
             return security;
         }
+
+        #region D728 временная диагностика BUG-0728 (diag-ветка, в PR не входит)
+
+        // ВРЕМЕННАЯ ДИАГНОСТИКА BUG-0728 (только fix/0728-diag): чтения _securities/
+        // _securitiesDictionary без лока против мутации под _getSecuritiesLocker.
+        // U1 — исключения в Find и в предикатах (4 сайтных счётчика + ex);
+        // U2 NULL-ORACLE — null у читателя после 1-й публикации в покое (phase=0);
+        // U3 HALF-ENRICHED — фьючерс с cost=аппроксимацией, замеченный в фазе>=3;
+        // U4 READ-IN-WINDOW — чтения чужих потоков в фазах окна 1..3 (list/dict).
+        // Логирование сэмплировано: первые 2 на сигнатуру, далее каждый 1024-й.
+        // DUMP счётчиков на каждом выходе reload-цикла.
+
+        private int _d728Phase;
+
+        private Thread _d728Mutator;
+
+        private bool _d728PublishedOnce;
+
+        private bool _d728CycleOpen;
+
+        private long _d728U1ByOrder;
+
+        private long _d728U1Sig1;
+
+        private long _d728U1Sig2;
+
+        private long _d728U1Stop;
+
+        private long _d728U2;
+
+        private long _d728U3;
+
+        private long _d728U4List;
+
+        private long _d728U4Dict;
+
+        private long _d728Ex;
+
+        private long _d728Cycles;
+
+        private long _d728Pubs;
+
+        private ConcurrentDictionary<string, long> _d728Seen = new ConcurrentDictionary<string, long>();
+
+        private void Diag728Log(string signature, string detail)
+        {
+            long n = _d728Seen.AddOrUpdate(signature, 1, (key, old) => old + 1);
+
+            if (n <= 2 || (n - 2) % 1024 == 0)
+            {
+                SendLogMessage("D728 " + signature + " n=" + n + " " + detail, LogMessageType.System);
+            }
+        }
+
+        private void Diag728WindowRead(bool dict)
+        {
+            int phase = Volatile.Read(ref _d728Phase);
+
+            if (phase < 1 || phase > 3)
+            {
+                return;
+            }
+
+            if (Thread.CurrentThread == Volatile.Read(ref _d728Mutator))
+            {
+                return;
+            }
+
+            if (dict)
+            {
+                Interlocked.Increment(ref _d728U4Dict);
+                Diag728Log("U4dDictWindow", "phase=" + phase);
+            }
+            else
+            {
+                Interlocked.Increment(ref _d728U4List);
+                Diag728Log("U4listWindow", "phase=" + phase);
+            }
+        }
+
+        private void Diag728NullOracle(string site)
+        {
+            if (_d728PublishedOnce == false || Volatile.Read(ref _d728Phase) != 0)
+            {
+                return;
+            }
+
+            Interlocked.Increment(ref _d728U2);
+            Diag728Log("U2nullOracle", "site=" + site + " count=" + _securities.Count);
+        }
+
+        private void Diag728HalfEnriched(Security hit)
+        {
+            if (hit == null || Volatile.Read(ref _d728Phase) < 3)
+            {
+                return;
+            }
+
+            if (hit.SecurityType == SecurityType.Futures && hit.PriceStepCost == hit.PriceStep)
+            {
+                Interlocked.Increment(ref _d728U3);
+                Diag728Log("U3halfEnriched", hit.Name);
+            }
+        }
+
+        private Security Diag728Find(int site, string frame, Predicate<Security> predicate)
+        {
+            Diag728WindowRead(false);
+
+            try
+            {
+                Security hit = _securities.Find(Diag728ProbeListHit(site, predicate));
+
+                if (hit == null)
+                {
+                    Diag728NullOracle(frame);
+                }
+                else
+                {
+                    Diag728HalfEnriched(hit);
+                }
+
+                return hit;
+            }
+            catch (Exception error)
+            {
+                Interlocked.Increment(ref _d728Ex);
+
+                if (site == 0)
+                {
+                    Interlocked.Increment(ref _d728U1ByOrder);
+                }
+                else if (site == 1)
+                {
+                    Interlocked.Increment(ref _d728U1Sig1);
+                }
+                else if (site == 2)
+                {
+                    Interlocked.Increment(ref _d728U1Sig2);
+                }
+                else
+                {
+                    Interlocked.Increment(ref _d728U1Stop);
+                }
+
+                Diag728Log("U1nrePred:" + frame, error.GetType().Name + " " + error.Message);
+
+                throw;
+            }
+        }
+
+        private Predicate<Security> Diag728ProbeListHit(int site, Predicate<Security> inner)
+        {
+            return s =>
+            {
+                try
+                {
+                    return inner(s);
+                }
+                catch (Exception error)
+                {
+                    Diag728Log("U1nrePredInPred#" + site, error.GetType().Name + " " + error.Message);
+
+                    throw;
+                }
+            };
+        }
+
+        private bool Diag728DictTryGet(string key, out Security sec)
+        {
+            Diag728WindowRead(true);
+
+            try
+            {
+                bool found = _securitiesDictionary.TryGetValue(key, out sec);
+
+                if (found == false)
+                {
+                    Diag728NullOracle("dict");
+                }
+                else
+                {
+                    Diag728HalfEnriched(sec);
+                }
+
+                return found;
+            }
+            catch (Exception error)
+            {
+                Interlocked.Increment(ref _d728Ex);
+                Diag728Log("U1nrePred:dict", error.GetType().Name + " " + error.Message);
+
+                throw;
+            }
+        }
+
+        private void Diag728Dump()
+        {
+            Interlocked.Increment(ref _d728Cycles);
+
+            SendLogMessage("D728 DUMP U1nrePred=" + Volatile.Read(ref _d728U1ByOrder) + "/"
+                + Volatile.Read(ref _d728U1Sig1) + "/" + Volatile.Read(ref _d728U1Sig2) + "/"
+                + Volatile.Read(ref _d728U1Stop)
+                + " U2nullOracle=" + Volatile.Read(ref _d728U2)
+                + " U3halfEnriched=" + Volatile.Read(ref _d728U3)
+                + " U4listWindow=" + Volatile.Read(ref _d728U4List)
+                + " U4dDictWindow=" + Volatile.Read(ref _d728U4Dict)
+                + " cycles=" + Volatile.Read(ref _d728Cycles)
+                + " pub=" + Volatile.Read(ref _d728Pubs)
+                + " ex=" + Volatile.Read(ref _d728Ex), LogMessageType.System);
+        }
+
+        #endregion
 
         public event Action<List<Security>> SecurityEvent;
 
@@ -2490,7 +2735,7 @@ namespace OsEngine.Market.Servers.TInvest
 
                     if (security == null)
                     {
-                        security = _securities.Find(s => s.Name == signal.ticker);
+                        security = Diag728Find(1, "Sig:new", s => s.Name == signal.ticker);
                     }
 
                     if (security != null)
@@ -2564,7 +2809,7 @@ namespace OsEngine.Market.Servers.TInvest
 
                 if (security == null)
                 {
-                    security = _securities.Find(s => s.Name == signal.ticker);
+                    security = Diag728Find(2, "Sig:vwap", s => s.Name == signal.ticker);
                 }
 
                 // точный VWAP дельты исполнения из суммы сигнала
@@ -2654,7 +2899,7 @@ namespace OsEngine.Market.Servers.TInvest
 
                     if (security == null)
                     {
-                        security = _securities.Find(s => s.Name == signal.ticker);
+                        security = Diag728Find(3, "Stop", s => s.Name == signal.ticker);
                     }
 
                     if (security != null)
