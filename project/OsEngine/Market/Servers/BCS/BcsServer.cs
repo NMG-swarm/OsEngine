@@ -105,6 +105,8 @@ namespace OsEngine.Market.Servers.BCS
             worker8.Name = "BcsCheckAlivePrivateSockets";
             worker8.IsBackground = true;
             worker8.Start();
+
+            DiagFceHookInstall();
         }
 
         private WebProxy _myProxy;
@@ -1051,7 +1053,9 @@ namespace OsEngine.Market.Servers.BCS
             }
 
             UnsubscribeAllSecurities();
+            DiagRace("CLEAR", null);
             _subscribedSecurities.Clear();
+            DiagRace("CLEAR-DONE", null);
             DeleteWebSocketConnection();
 
             WebSocketDataMessage = new ConcurrentQueue<string>();
@@ -2795,6 +2799,89 @@ namespace OsEngine.Market.Servers.BCS
 
         List<Security> _subscribedSecurities = new List<Security>();
 
+        #region DIAG bug-0736 (BUG-0719): детектор гонки мутаций _subscribedSecurities. Только на ветке fix/bug-0736-diag, в PR не входит
+
+        [ThreadStatic] static bool _diagFceInside;
+        static int _diagFceHookState;
+        static long _diagRaceSeq;
+        static long _diagReadCnt;
+
+        private static long DiagSeq()
+        {
+            return Interlocked.Increment(ref _diagRaceSeq);
+        }
+
+        private void DiagRace(string op, Security s)
+        {
+            try
+            {
+                int cnt = _subscribedSecurities.Count;
+
+                SendLogMessage("SUBSCR_RACE " + op + " seq=" + DiagSeq() +
+                    " th=" + Thread.CurrentThread.ManagedThreadId +
+                    " t=" + DateTime.Now.ToString("HH:mm:ss.fff") +
+                    " name=" + (s == null ? "-" : s.Name) +
+                    " cnt=" + cnt, LogMessageType.System);
+            }
+            catch (Exception error)
+            {
+                SendLogMessage("SUBSCR_RACE log-fail " + op + " " + error.GetType().Name + " " + error.Message, LogMessageType.Error);
+            }
+        }
+
+        private void DiagFceHookInstall()
+        {
+            if (Interlocked.CompareExchange(ref _diagFceHookState, 1, 0) != 0)
+            {
+                return;
+            }
+
+            AppDomain.CurrentDomain.FirstChanceException += OnDiagFirstChanceException;
+            SendLogMessage("SUBSCR_RACE FCE-HOOK installed", LogMessageType.System);
+        }
+
+        private void OnDiagFirstChanceException(object sender, FirstChanceExceptionEventArgs e)
+        {
+            if (_diagFceInside)
+            {
+                return;
+            }
+
+            Exception error = e.Exception;
+
+            if (!(error is NullReferenceException) && !(error is InvalidOperationException) && !(error is IndexOutOfRangeException))
+            {
+                return;
+            }
+
+            string stack = error.StackTrace;
+            if (string.IsNullOrEmpty(stack))
+            {
+                // FirstChance без StackTrace: снимаем стек текущего потока прямо в хуке
+                stack = new System.Diagnostics.StackTrace(0, true).ToString();
+            }
+
+            if (stack.IndexOf("BCS.BcsServer", StringComparison.Ordinal) < 0)
+            {
+                return;
+            }
+
+            _diagFceInside = true;
+            try
+            {
+                SendLogMessage("SUBSCR_RACE FCE " + error.GetType().Name + " seq=" + DiagSeq() +
+                    " th=" + Thread.CurrentThread.ManagedThreadId +
+                    " t=" + DateTime.Now.ToString("HH:mm:ss.fff") +
+                    " | " + error.Message + "\n" + stack, LogMessageType.Error);
+            }
+            finally
+            {
+                _diagFceInside = false;
+            }
+        }
+
+        #endregion
+
         public void Subscribe(Security security)
         {
             try
@@ -2808,6 +2895,7 @@ namespace OsEngine.Market.Servers.BCS
                 {
                     if (_subscribedSecurities[i].Name == security.Name)
                     {
+                        DiagRace("PRECHECK-HIT", security);
                         return;
                     }
                 }
@@ -2816,12 +2904,15 @@ namespace OsEngine.Market.Servers.BCS
 
                 _subscribedSecurities.Add(security);
 
+                DiagRace("ADD", security);
+
                 BcsSocketWrapper wrapper = GetOrCreateWrapperForSubscribe();
 
                 if (wrapper == null)
                 {
                     // бюджет из 20 соединений исчерпан, подписка отклонена
                     _subscribedSecurities.Remove(security);
+                    DiagRace("REMOVE", security);
                     return;
                 }
 
@@ -5318,6 +5409,7 @@ namespace OsEngine.Market.Servers.BCS
         {
             lock (_securitiesLocker)
             {
+                DiagRace("READ", null);
                 // сначала ищем среди подписанных бумаг
                 Security security = _subscribedSecurities.Find(s => s.Name == name && s.NameClass == className);
 
@@ -5344,6 +5436,11 @@ namespace OsEngine.Market.Servers.BCS
         {
             lock (_securitiesLocker)
             {
+                // горячий читатель: логируем каждый 20-й визит, чтобы не заливать лог и не искажать тайминги
+                if (Interlocked.Increment(ref _diagReadCnt) % 20 == 1)
+                {
+                    DiagRace("READ-BYNAME", null);
+                }
                 return _subscribedSecurities.Find(s => s.Name == name && s.NameClass.Contains(className));
             }
         }
