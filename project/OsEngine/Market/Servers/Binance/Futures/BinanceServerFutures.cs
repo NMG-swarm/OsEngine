@@ -1125,7 +1125,7 @@ namespace OsEngine.Market.Servers.Binance.Futures
             return null;
         }
 
-        private string _candleLocker = "candleLocker";
+        private readonly object _candleLocker = new object();
 
         private List<Candle> GetCandles(string nameSec, TimeSpan tf)
         {
@@ -1445,7 +1445,7 @@ namespace OsEngine.Market.Servers.Binance.Futures
             return trades;
         }
 
-        private string _lockerTrades = "lockerTrades";
+        private readonly object _lockerTrades = new object();
 
         private List<Trade> GetTickHistoryToSecurity(string security, DateTime startTime)
         {
@@ -3381,7 +3381,7 @@ namespace OsEngine.Market.Servers.Binance.Futures
 
         #region 12 Queries
 
-        private string _queryHttpLocker = "queryHttpLocker";
+        private readonly object _queryHttpLocker = new object();
 
         RateGate _rateGate = new RateGate(1, TimeSpan.FromMilliseconds(100));
 

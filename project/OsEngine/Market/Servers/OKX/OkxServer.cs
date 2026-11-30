@@ -1351,7 +1351,7 @@ namespace OsEngine.Market.Servers.OKX
         // all accesses to the public sockets pool go through this locker:
         // the check-alive thread iterates it, the engine threads add sockets,
         // Dispose clears it — concurrent access must not tear the list
-        private string _webSocketPublicLocker = "_webSocketPublicLocker";
+        private readonly object _webSocketPublicLocker = new object();
 
         // seamless reconnect of public sockets: a dead socket is reconnected and resubscribed
         // on its own instead of restarting the whole connector (TInvest pattern)
@@ -2222,7 +2222,7 @@ namespace OsEngine.Market.Servers.OKX
                 // a new connection has a fresh 480 requests/hour budget, no gate is needed
                 List<Dictionary<string, string>> argsCopy;
 
-                lock (wrapper.Subscriptions)
+                lock (wrapper.SubscriptionsLocker)
                 {
                     argsCopy = new List<Dictionary<string, string>>(wrapper.Subscriptions);
                 }
@@ -2687,7 +2687,7 @@ namespace OsEngine.Market.Servers.OKX
                 wrapper.Socket.SendAsync(JsonConvert.SerializeObject(subscribeRequest));
             }
 
-            lock (wrapper.Subscriptions)
+            lock (wrapper.SubscriptionsLocker)
             {
                 wrapper.Subscriptions.AddRange(args);
             }
@@ -2772,7 +2772,7 @@ namespace OsEngine.Market.Servers.OKX
                         // one frame per socket (OKX limits subscribe/unsubscribe/login to 480 per connection per hour)
                         List<Dictionary<string, string>> unsubscribeArgs;
 
-                        lock (wrappers[i].Subscriptions)
+                        lock (wrappers[i].SubscriptionsLocker)
                         {
                             unsubscribeArgs = new List<Dictionary<string, string>>(wrappers[i].Subscriptions);
                         }
@@ -4482,6 +4482,10 @@ namespace OsEngine.Market.Servers.OKX
         // securities already logged for the volume fallback: the log goes out only once per instrument
         private HashSet<string> _volumeFallbackLogged = new HashSet<string>();
 
+        // Dedicated monitor: locking the HashSet itself exposes it as a lock to any code
+        // that reaches the field (bug-0735).
+        private readonly object _volumeFallbackLoggedLocker = new object();
+
         // rounds the value down to a multiple of the instrument step.
         // OKX rejects orders whose price or size is not aligned to tickSz / lotSz.
         // decimal arithmetic is base-10, so already aligned values pass through unchanged
@@ -4520,7 +4524,7 @@ namespace OsEngine.Market.Servers.OKX
             }
             else
             {
-                lock (_volumeFallbackLogged)
+                lock (_volumeFallbackLoggedLocker)
                 {
                     if (_volumeFallbackLogged.Add(securityName))
                     {
