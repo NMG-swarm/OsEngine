@@ -2836,18 +2836,17 @@ namespace OsEngine.Market.Servers.BCS
                 return;
             }
 
-            AppDomain.CurrentDomain.FirstChanceException += OnDiagFirstChanceException;
+            // wpftmp-сборка не видит FirstChanceExceptionEventArgs: подписка лямбдой с выводом типов
+            AppDomain.CurrentDomain.FirstChanceException += (hookSender, hookArgs) => DiagOnFirstChance(hookArgs.Exception);
             SendLogMessage("SUBSCR_RACE FCE-HOOK installed", LogMessageType.System);
         }
 
-        private void OnDiagFirstChanceException(object sender, FirstChanceExceptionEventArgs e)
+        private void DiagOnFirstChance(Exception error)
         {
             if (_diagFceInside)
             {
                 return;
             }
-
-            Exception error = e.Exception;
 
             if (!(error is NullReferenceException) && !(error is InvalidOperationException) && !(error is IndexOutOfRangeException))
             {
