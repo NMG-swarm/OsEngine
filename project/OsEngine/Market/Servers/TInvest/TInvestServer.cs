@@ -7033,6 +7033,8 @@ namespace OsEngine.Market.Servers.TInvest
                     return false;
                 }
 
+                SendLogMessage($"DIAG b0681 D1 enter NU={order.NumberUser} type={order.TypeOrder} tcKind={(int)order.TimeCreate.Kind} tcMin={order.TimeCreate == DateTime.MinValue}", LogMessageType.System);
+
                 lock (_cancelOrdersLocker)
                 {
                     int countTryRevokeOrder = 0;
@@ -7095,6 +7097,8 @@ namespace OsEngine.Market.Servers.TInvest
                     // не логируем сразу: сначала уточним фактический статус заявки,
                     // чтобы отличить штатную гонку отмены с исполнением от реального отказа
                     cancelErrorMessage = GetGRPCErrorMessage(ex);
+
+                    SendLogMessage($"DIAG b0681 D2 cancel-rpc status={ex.StatusCode} nu={order.NumberUser} detail={cancelErrorMessage}", LogMessageType.System);
                 }
                 catch (Exception exception)
                 {
@@ -7256,6 +7260,9 @@ namespace OsEngine.Market.Servers.TInvest
                 SendLogMessage("GetOrderStatusWithTrades. Пустой биржевой номер заявки, NumberUser: " + order.NumberUser, LogMessageType.System);
                 return OrderStateType.None;
             }
+
+            SendLogMessage($"DIAG b0681 D1 enter NU={order.NumberUser} type={order.TypeOrder} tcKind={(int)order.TimeCreate.Kind} tcMin={order.TimeCreate == DateTime.MinValue}", LogMessageType.System);
+
             lock (_rageGateOrdersLocker)
             {
                 _rateGateOrders.WaitToProceed();
@@ -7284,6 +7291,8 @@ namespace OsEngine.Market.Servers.TInvest
 
                     SendLogMessage($"Error getting order state. Info: {message}", LogMessageType.System);
 
+                    SendLogMessage($"DIAG b0681 D3b getstate-rpc status={ex.StatusCode} nu={order.NumberUser} notFound={IsOrderNotFoundError(message)} detail={message}", LogMessageType.System);
+
                     if (IsOrderNotFoundError(message))
                     {
                         // Заместо безусловного терминала #2064: один not-found убивает живую заявку
@@ -7291,6 +7300,8 @@ namespace OsEngine.Market.Servers.TInvest
                         // Терминал — двумя подтверждениями через NoteOrderNotFound, возврат остаётся None (контракт).
                         NoteOrderNotFound(order, source);
                     }
+
+                    SendLogMessage($"DIAG b0681 D5 branch=system_none nu={order.NumberUser}", LogMessageType.System);
 
                     Thread.Sleep(1);
                     return OrderStateType.None;
@@ -7339,6 +7350,8 @@ namespace OsEngine.Market.Servers.TInvest
 
                 if (state.ExecutionReportStatus == OrderExecutionReportStatus.ExecutionReportStatusUnspecified)
                 {
+                    SendLogMessage($"DIAG b0681 D4 map=unspecified->none nu={order.NumberUser} prev={order.State} exec={state.LotsExecuted}/{state.LotsRequested} stages={state.Stages.Count}", LogMessageType.System);
+
                     newOrder.State = OrderStateType.None;
                 }
                 else if (state.ExecutionReportStatus == OrderExecutionReportStatus.ExecutionReportStatusFill)
@@ -7411,6 +7424,8 @@ namespace OsEngine.Market.Servers.TInvest
             {
                 string message = GetGRPCErrorMessage(ex);
                 SendLogMessage($"Error getting order state. Info: {message}", LogMessageType.System);
+
+                SendLogMessage($"DIAG b0681 D5 branch=error_none nu={order.NumberUser}", LogMessageType.System);
             }
             catch (Exception exception)
             {
