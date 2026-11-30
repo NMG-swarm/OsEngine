@@ -762,6 +762,7 @@ namespace OsEngine.Market.Servers.Optimizer
         {
             lock (_lockerLoadCandles)
             {
+                if (++_diag0735LoadLocks <= 2) { SendLogMessage("diag 0735 ODS load-lock enter t" + Environment.CurrentManagedThreadId, LogMessageType.System); }
                 string[] files = Directory.GetFiles(folderName);
 
                 if (files.Length == 0)
@@ -2215,6 +2216,7 @@ namespace OsEngine.Market.Servers.Optimizer
         // Dedicated monitor: a string literal is interned, so the lock was process-wide
         // across every storage instance (bug-0735).
         private readonly object _lockerLoadCandles = new object();
+        private int _diag0735LoadLocks;
 
         private long _tradesId;
 

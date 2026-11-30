@@ -587,6 +587,7 @@ namespace OsEngine.Market.Servers.Binance.Futures
         {
             lock (_getAccountLocker)
             {
+                if (++_diag0735AccountLocks <= 2) { SendLogMessage("diag 0735 FUT account-lock enter t" + Thread.CurrentThread.ManagedThreadId, LogMessageType.System); }
                 try
                 {
                     string res = null;
@@ -1449,7 +1450,7 @@ namespace OsEngine.Market.Servers.Binance.Futures
         }
 
         private readonly object _lockerTrades = new object();
-        private int _diag0735CandleLocks; private int _diag0735TradeLocks;
+        private int _diag0735CandleLocks; private int _diag0735TradeLocks; private int _diag0735AccountLocks;
 
         private List<Trade> GetTickHistoryToSecurity(string security, DateTime startTime)
         {
