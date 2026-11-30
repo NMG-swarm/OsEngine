@@ -579,7 +579,9 @@ namespace OsEngine.Market.Servers.Binance.Futures
             }
         }
 
-        private object _getAccountLocker = "getAccountLocker";
+        // Monitor is a dedicated object: a string literal is interned, so the
+        // monitor would be shared across the whole process (bug-0735).
+        private readonly object _getAccountLocker = new object();
 
         public AccountResponseFutures GetAccountInfo()
         {
