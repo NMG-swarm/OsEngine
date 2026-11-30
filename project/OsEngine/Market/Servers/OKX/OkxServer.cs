@@ -1393,6 +1393,7 @@ namespace OsEngine.Market.Servers.OKX
 
                 lock (_webSocketPublicLocker)
                 {
+                    if (++_diag0735WsPubLocks <= 2) { SendLogMessage("diag 0735 OKX ws-public-lock enter t" + Thread.CurrentThread.ManagedThreadId, LogMessageType.System); }
                     _webSocketPublic.Add(firstWrapper);
                 }
             }
@@ -4480,6 +4481,7 @@ namespace OsEngine.Market.Servers.OKX
         }
 
         // securities already logged for the volume fallback: the log goes out only once per instrument
+        private int _diag0735WsPubLocks;
         private HashSet<string> _volumeFallbackLogged = new HashSet<string>();
 
         // Dedicated monitor: locking the HashSet itself exposes it as a lock to any code

@@ -2832,6 +2832,7 @@ namespace OsEngine.Market.Servers.BCS
 
                 lock (wrapper.SubscriptionsLocker)
                 {
+                    SendLogMessage("diag 0735 BCS sub-lock enter count" + wrapper.Subscriptions.Count, LogMessageType.System);
                     wrapper.Subscriptions.Add(security);
                 }
 

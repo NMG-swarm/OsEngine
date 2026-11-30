@@ -1239,6 +1239,7 @@ namespace OsEngine.Market.Servers.Binance.Futures
             {
                 lock (_candleLocker)
                 {
+                    if (++_diag0735CandleLocks <= 3) { SendLogMessage("diag 0735 FUT candle-lock enter t" + Thread.CurrentThread.ManagedThreadId, LogMessageType.System); }
                     if (jsonCandles == null ||
                         jsonCandles == "[]")
                         return null;
@@ -1448,6 +1449,7 @@ namespace OsEngine.Market.Servers.Binance.Futures
         }
 
         private readonly object _lockerTrades = new object();
+        private int _diag0735CandleLocks; private int _diag0735TradeLocks;
 
         private List<Trade> GetTickHistoryToSecurity(string security, DateTime startTime)
         {
@@ -1455,6 +1457,7 @@ namespace OsEngine.Market.Servers.Binance.Futures
             {
                 try
                 {
+                    if (++_diag0735TradeLocks <= 3) { SendLogMessage("diag 0735 FUT trades-lock enter t" + Thread.CurrentThread.ManagedThreadId, LogMessageType.System); }
                     Thread.Sleep(1000); // не убирать RateGate не помогает в CreateQuery
 
                     long from = TimeManager.GetTimeStampMilliSecondsToDateTime(startTime);
