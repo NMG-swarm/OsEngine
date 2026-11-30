@@ -250,6 +250,19 @@ namespace OsEngine.Market.Servers.TInvest
                     // enumerация immutable-снимка, писатель публикует новый список
                     List<MarketDataStreamWrapper> streamsSnapshot = _marketDataStreams;
 
+                    // diag: читатель-снимок раз в ~60 тиков ватчдога; lostUpdate = writes − (наблюдаемый рост) не
+                    // вычисляется здесь — сверка по трэйсам писателя и счётчикам ниже
+                    _diag0262Ticks++;
+                    if (_diag0262Ticks % 60 == 1)
+                    {
+                        SendLogMessage("diag0262 WATCHDOG tick: thread=" + Thread.CurrentThread.ManagedThreadId
+                            + " snapshotCount=" + (streamsSnapshot == null ? -1 : streamsSnapshot.Count)
+                            + " writes=" + _diag0262Writes + " adds=" + _diag0262Adds
+                            + " removes=" + _diag0262Removes + " clears=" + _diag0262Clears
+                            + " ticks=" + _diag0262Ticks,
+                            LogMessageType.System);
+                    }
+
                     if (streamsSnapshot != null)
                     {
                         // BUG-0130: проверка ack подписок раз за итерацию. Решения state-машины
@@ -577,6 +590,11 @@ namespace OsEngine.Market.Servers.TInvest
                     // (catch вложен в while(true), тред жив) и при churn срывало сканы до хвоста списка —
                     // starvation надзора; индексный цикл реконсиляции давал AOORE; Add‖Add терял обёртки
                     // и оставлял утёкший gRPC-стрим. Фикс — CWS-публикация, см. MutateMarketDataStreams
+                    // diag: маркер catch + полный дамп — positive control и детектор гонок на живом прогоне
+                    SendLogMessage("diag0262 WATCHDOG-CATCH thread=" + Thread.CurrentThread.ManagedThreadId
+                        + " writes=" + _diag0262Writes + " adds=" + _diag0262Adds
+                        + " removes=" + _diag0262Removes + " clears=" + _diag0262Clears,
+                        LogMessageType.System);
                     SendLogMessage(ex.ToString(), LogMessageType.System);
                     Thread.Sleep(5000);
                 }
@@ -3374,6 +3392,13 @@ namespace OsEngine.Market.Servers.TInvest
         // снимок, конкурентные писатели не портят нутро List и не теряют обёртки (Add‖Add). Ре-энтрабельно:
         // писатели, уже держащие лок, зовут из-под него. Null поля (Connect ещё не отработал) — ArgumentException,
         // unfixed сайт на null давал NRE; расхождение зафиксировано ОдБ, Dispose-сайт обёрнут if-гейтом
+        // diag: bug-0262 счётчики lost-update (публикация — единственная канал-точка, рост writes=1 на мутацию)
+        private static long _diag0262Writes = 0;
+        private static long _diag0262Adds = 0;
+        private static long _diag0262Removes = 0;
+        private static long _diag0262Clears = 0;
+        private static long _diag0262Ticks = 0;
+
         private void MutateMarketDataStreams(Action<List<MarketDataStreamWrapper>> mutate)
         {
             lock (_marketDataStreamLocker)
@@ -3384,9 +3409,44 @@ namespace OsEngine.Market.Servers.TInvest
                     throw new ArgumentException("Market data streams are not initialized (Connect has not run). BUG-0262");
                 }
 
+                int countBefore = current.Count;
+
+                // diag: вызывающий сайт — кадр над helper (SubscribeLoop/Dispose/ConnectionCheckThread)
+                string diag0262Caller = "?";
+                try
+                {
+                    System.Diagnostics.StackFrame diag0262Frame = new System.Diagnostics.StackTrace(false).GetFrame(1);
+                    diag0262Caller = diag0262Frame.GetMethod().Name;
+                }
+                catch (Exception diag0262Error)
+                {
+                    SendLogMessage("diag0262 caller probe failed: " + diag0262Error.ToString(), LogMessageType.System);
+                }
+
                 List<MarketDataStreamWrapper> updated = new List<MarketDataStreamWrapper>(current);
                 mutate(updated);
                 _marketDataStreams = updated;
+
+                // diag: трэйс писателя на единственной точке публикации
+                Interlocked.Increment(ref _diag0262Writes);
+                if (updated.Count > countBefore)
+                {
+                    Interlocked.Increment(ref _diag0262Adds);
+                }
+                else if (updated.Count < countBefore && updated.Count > 0)
+                {
+                    Interlocked.Increment(ref _diag0262Removes);
+                }
+                else if (updated.Count == 0 && countBefore > 0)
+                {
+                    Interlocked.Increment(ref _diag0262Clears);
+                }
+                SendLogMessage("diag0262 CWS write: thread=" + Thread.CurrentThread.ManagedThreadId
+                    + " caller=" + diag0262Caller
+                    + " count " + countBefore + "->" + updated.Count
+                    + " writes=" + _diag0262Writes + " adds=" + _diag0262Adds
+                    + " removes=" + _diag0262Removes + " clears=" + _diag0262Clears,
+                    LogMessageType.System);
             }
         }
 
