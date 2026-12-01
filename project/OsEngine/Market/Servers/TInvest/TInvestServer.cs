@@ -86,6 +86,8 @@ namespace OsEngine.Market.Servers.TInvest
 
         public TInvestServerRealization()
         {
+            Diag0262RegisterProcessExit();
+
             Thread worker = new Thread(ConnectionCheckThread);
             worker.Name = "CheckAliveTInvest";
             worker.IsBackground = true;
@@ -3398,6 +3400,33 @@ namespace OsEngine.Market.Servers.TInvest
         private static long _diag0262Removes = 0;
         private static long _diag0262Clears = 0;
         private static long _diag0262Ticks = 0;
+
+        private static int _diag0262ProcExitHooked = 0;
+
+        // diag: BUG-0262 kill/crash discriminator. ProcessExit fires only on graceful exit;
+        // process gone without PROC-EXIT line = crash or external TerminateProcess.
+        private void Diag0262RegisterProcessExit()
+        {
+            if (Interlocked.Exchange(ref _diag0262ProcExitHooked, 1) == 1)
+            {
+                return;
+            }
+
+            AppDomain.CurrentDomain.ProcessExit += (sender, args) =>
+            {
+                try
+                {
+                    SendLogMessage("diag0262 PROC-EXIT code=" + Environment.ExitCode
+                        + " writes=" + _diag0262Writes + " adds=" + _diag0262Adds
+                        + " removes=" + _diag0262Removes + " clears=" + _diag0262Clears
+                        + " ticks=" + _diag0262Ticks, LogMessageType.System);
+                }
+                catch (Exception error)
+                {
+                    Console.Error.WriteLine("diag0262 PROC-EXIT failed: " + error);
+                }
+            };
+        }
 
         private void MutateMarketDataStreams(Action<List<MarketDataStreamWrapper>> mutate)
         {
