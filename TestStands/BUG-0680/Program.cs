@@ -515,14 +515,15 @@ internal static class St0680
             }
 
             Order ev = CapturedOrders[^1];
-            Console.WriteLine($"ST4b-FACT state={got} event: State={ev.State} Volume={ev.Volume} " +
+            Console.WriteLine($"ST4b-FACT state={got} event: State={ev.State} Side={ev.Side} TypeOrder={ev.TypeOrder} Volume={ev.Volume} " +
                 $"Price={ev.Price} VolExec={ev.VolumeExecute} TimeCallBack={ev.TimeCallBack:O} NumMarket='{ev.NumberMarket}'");
 
             bool replaced = ev.State == OrderStateType.Active
                 || ev.State == OrderStateType.Partial || ev.State == OrderStateType.Pending;
             bool intact = ev.Volume == order.Volume && ev.Price == order.Price
                 && ev.TimeCallBack != default(DateTime) && ev.TimeCallBack.Year >= 2000
-                && ev.NumberMarket == order.NumberMarket;
+                && ev.NumberMarket == order.NumberMarket
+                && ev.Side == order.Side && ev.TypeOrder == order.TypeOrder;
             // fixed behaviour = state held live AND payload carries the live order's facts.
             // master fails via None-degradation (hub then logs "Order in state None." @AServer:4438 and drops).
             Check("ST4b.holdPayload", "UNSPEC partial payload: hold Active AND payload intact",
