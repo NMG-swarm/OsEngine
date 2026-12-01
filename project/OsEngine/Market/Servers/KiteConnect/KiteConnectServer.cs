@@ -1669,6 +1669,30 @@ namespace OsEngine.Market.Servers.KiteConnect
                     SendLogMessage("Order failed. Status: "
                          + response.StatusCode + "  " + order.SecurityNameCode + ", " + response.Content
                          + ". Error: " + err + ". Url: " + _baseUrl + path, LogMessageType.Error);
+
+                    // bug-0663: отказ транспорта != отказ биржи. HTTP-ответа не было,
+                    // но ордер мог быть принят биржей (сверка по tag из запроса). Fail ложь.
+                    // Состояние уточняем штатным зондом; при находке он сам поднимет MyOrderEvent.
+                    if (response.ResponseStatus != ResponseStatus.Completed || response.ErrorException != null)
+                    {
+                        OrderStateType unknownState = GetOrderStatus(order);
+
+                        if (unknownState == OrderStateType.None)
+                        {
+                            SendLogMessage("Order send transport failure, status unknown. Order may be active on exchange. State kept: "
+                                + order.State + ". " + order.SecurityNameCode
+                                + ". State reset to None for hub escalation", LogMessageType.Error);
+
+                            // OdB review-20261129-002 (B1): старый State не оставляем (ордерам
+                            // закрытия позиции он пресетится в Active) — при реальной потере POST
+                            // они залипли бы не-терминально навсегда. None штатно эскалируется
+                            // AServerOrdersHub.CheckOrderState до LostAfterActive за бюджет (BUG-0123).
+                            order.State = OrderStateType.None;
+                        }
+
+                        return;
+                    }
+
                     order.State = OrderStateType.Fail;
                     MyOrderEvent?.Invoke(order);
 
@@ -1986,6 +2010,11 @@ namespace OsEngine.Market.Servers.KiteConnect
                 string path = $"/orders";
 
                 RestClient client = new RestClient(_baseUrl);
+
+                // OdB review-20261129-002 (M2): бюджет статуса-запроса 15 сек (у RestSharp 105
+                // по умолчанию 100 сек). Kite SendOrder идёт на общем потоке ордер-операций:
+                // при реальном зависании зонд не должен удваивать блок.
+                client.Timeout = 15000;
                 RestRequest request = new RestRequest(path, Method.GET);
                 request.AddHeader("Authorization", "token " + _apiKey + ":" + _accessToken);
                 request.AddHeader("X-Kite-Version", "3");

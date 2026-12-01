@@ -2637,6 +2637,30 @@ namespace OsEngine.Market.Servers.Alor
                       + "\n Security: " + order.SecurityNameCode, LogMessageType.Error);
                     }
 
+                    // bug-0663: отказ транспорта != отказ биржи. HTTP-ответа не было,
+                    // но POST мог быть обработан биржей: Fail ложь, он освобождает капитал.
+                    // Состояние уточняем штатным зондом; при находке он сам поднимет MyOrderEvent.
+                    if (response.ResponseStatus != ResponseStatus.Completed || response.ErrorException != null)
+                    {
+                        OrderStateType unknownState = GetOrderStatus(order);
+
+                        if (unknownState == OrderStateType.None)
+                        {
+                            SendLogMessage("Order send transport failure, status unknown. Order may be active on exchange. State kept: "
+                                + order.State + ". " + order.SecurityNameCode + ". NumberUser: " + order.NumberUser
+                                + ". State reset to None for hub escalation",
+                                LogMessageType.Error);
+
+                            // OdB review-20261129-002 (B1): старый State не оставляем (ордерам
+                            // закрытия позиции он пресетится в Active) — при реальной потере POST
+                            // они залипли бы не-терминально навсегда. None штатно эскалируется
+                            // AServerOrdersHub.CheckOrderState до LostAfterActive за бюджет (BUG-0123).
+                            order.State = OrderStateType.None;
+                        }
+
+                        return;
+                    }
+
                     order.State = OrderStateType.Fail;
 
                     MyOrderEvent?.Invoke(order);
@@ -3127,6 +3151,11 @@ namespace OsEngine.Market.Servers.Alor
                 requestRest.AddHeader("accept", "application/json");
 
                 RestClient client = new RestClient(_restApiHost);
+
+                // OdB review-20261129-002 (M2): бюджет статуса-запроса 10 сек (у RestSharp 105
+                // по умолчанию 100 сек). SendOrder синхронный: зонд при отказе транспорта не должен
+                // удваивать блок общего потока ордер-операций, надбавка <= 4х10 сек (портфели).
+                client.Timeout = 10000;
 
                 if (_myProxy != null)
                 {
