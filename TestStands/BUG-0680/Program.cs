@@ -155,7 +155,8 @@ internal static class St0680
             Volume = 1,
             Price = 278.04m,
             State = pre,
-            TimeCreate = DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified)
+            TimeCreate = DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified),
+            TimeCallBack = DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified)
         };
     }
 
