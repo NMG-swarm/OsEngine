@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- P805StopPin: BUG-0807 / bug-0805 stop-status pins. Runs against engine at $(EngineProjectDir).
+       Default path fits the repo TestStands/BUG-0805/P805StopPin layout (fork insurance branch
+       test/bug-0805-pins). From role Artifacts pass -p:EngineProjectDir=<clone>\project\OsEngine -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <PlatformTarget>x64</PlatformTarget>
+    <Nullable>disable</Nullable>
+    <AssemblyName>P805StopPin</AssemblyName>
+    <RootNamespace>P805StopPin</RootNamespace>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <EngineProjectDir Condition="'$(EngineProjectDir)' == ''">..\..\..\project\OsEngine</EngineProjectDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(EngineProjectDir)\OsEngine.csproj" />
+    <Reference Include="TInvestApi">
+      <HintPath>$(EngineProjectDir)\bin\Debug\TInvestApi.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>
