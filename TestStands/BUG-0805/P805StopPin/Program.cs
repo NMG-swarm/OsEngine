@@ -22,6 +22,12 @@
 //   R8 ALL=1 characterization (зеркало S2.C8): guard скоуплен на UNSPECIFIED, поэтому ALL=1 сохраняет
 //      поведение базы: 1 событие State=None + вытеснение. GREEN на обеих базах, ПЕРЕВОРОТ запрещён
 //      без отдельного решения (расширение guard'а на ALL = смена контракта).
+//   R9 (блокер вердикта covered) fallback guard: стоп только в _stopOrderNumbers; UNSPECIFIED ->
+//      0 событий + форензик-маркер + номер цел; в том же стенде ALL(1) -> РОВНО 1 событие None.
+//      На базе RED (безусловный Invoke :6066), GREEN на фиксе (guard :6048 после fallback).
+//   R10 секвенция UNSPECIFIED -> CANCELED: залипания нет, ровно 1 событие Cancel + чистка.
+//      На базе RED (None+Cancel = 2 события), GREEN на фиксе.
+//   R11 Unknown(999) сквозным путём: characterization база==фикс (guard строго ==Unspecified).
 // Exit codes: 0 = GREEN (все пины прошли), 1 = RED, 2 = ошибка стенда/таймаут.
 // Маркерный контракт R1.log_skip_marker: прод-код фикса ОБЯЗАН залоировать skip строкой, содержащей
 // подстроку "UNSPECIFIED" и NumberMarket стопа (LogOrderInFullLog(order, "...UNSPECIFIED...")).
@@ -240,6 +246,13 @@ internal static class P805StopPin
 
         ((Dictionary<string, Security>)Field(server, "_securitiesDictionary").GetValue(server))[TestUid] = sec;
         ((List<Security>)Field(server, "_securities").GetValue(server)).Add(sec);
+    }
+
+    // R9: стоп ТОЛЬКО в _stopOrderNumbers (нет в _activeStopOrders) — fallback-ветка :6030-6040.
+    // Сид одного реестра: R1 (оба реестра) её не различает с «guard только в активной ветке».
+    private static void SeedStopNumberOnly(TInvestServerRealization server, string stopId, int numberUser)
+    {
+        ((Dictionary<string, int>)Field(server, "_stopOrderNumbers").GetValue(server))[stopId] = numberUser;
     }
 
     private static void SeedOurStop(TInvestServerRealization server, string stopId, int numberUser)
@@ -789,6 +802,106 @@ internal static class P805StopPin
         rig.Ended = true;
     }
 
+    // R9 (блокер вердикта covered, план ОдТС): guard FALLBACK-ветки — стоп только в _stopOrderNumbers.
+    // База: guard'а нет -> безусловный Invoke (:6066) -> 1 событие State=None -> RED.
+    // Фикс 7b00532: guard :6048 ПОСЛЕ fallback (:6030-6040) -> форензик + return, событий 0 -> GREEN.
+    // Assert ALL(1) в том же стенде: guard скоуплен на UNSPECIFIED -> ALL легитимно эмитит 1 None-событие.
+    private static void RunR9()
+    {
+        Console.WriteLine("--- R9 fallback (_stopOrderNumbers only): UNSPECIFIED -> 0 событий + маркер; ALL(1) -> 1 событие None ---");
+        TInvestServerRealization server = new TInvestServerRealization();
+        FakeReader reader = new FakeReader();
+        Rig rig = NewStreamRig(server, reader);
+        SeedStopNumberOnly(server, "stop-0805-r9", 9109);
+        WaitFor(() => rig.Reader.MoveNextCount > 0, 6000);
+
+        bool consumed = PushAndWait(rig, MakeStopEvent("stop-0805-r9", StopOrderStatusOption.StopOrderStatusUnspecified), 8000);
+        Check("R9.consumed", consumed, "queue drained=" + consumed, "event consumed");
+        Thread.Sleep(400); // absence wait: на базе здесь уже лежит None-событие
+        Check("R9.no_event", StopEvents(rig, "stop-0805-r9").Count == 0,
+            DescribeEvents(rig, "stop-0805-r9") + " (base emits State=None via :6066)",
+            "fallback UNSPECIFIED -> MyOrderEvent=0 (guard :6048 до эмиссии)");
+        Check("R9.log_skip_marker", LogHasMarker(rig, "stop-0805-r9", "UNSPECIFIED"),
+            "marker present=" + LogHasMarker(rig, "stop-0805-r9", "UNSPECIFIED"),
+            "форензик до skip на fallback (маркерный контракт 1b)");
+        Check("R9.number_kept", HasStopNumber(server, "stop-0805-r9"),
+            "kept=" + HasStopNumber(server, "stop-0805-r9"), "_stopOrderNumbers цел (None!=Cancel)");
+        Check("R9.no_active_row", ((List<Order>)Field(server, "_activeStopOrders").GetValue(server)).Count == 0,
+            "active count=" + ((List<Order>)Field(server, "_activeStopOrders").GetValue(server)).Count,
+            "fallback не добавляет в актив-лист");
+
+        bool allConsumed = PushAndWait(rig, MakeStopEvent("stop-0805-r9", StopOrderStatusOption.StopOrderStatusAll), 8000);
+        Check("R9.all_consumed", allConsumed, "queue drained=" + allConsumed, "ALL event consumed");
+        bool got = WaitFor(() => StopEvents(rig, "stop-0805-r9").Count >= 1, 2000);
+        Thread.Sleep(300);
+        List<Order> events = StopEvents(rig, "stop-0805-r9");
+        Check("R9.all_emitted_none", got && events.Count == 1 && events[0].State == OrderStateType.None,
+            DescribeEvents(rig, "stop-0805-r9"),
+            "ALL(1) на fallback -> РОВНО 1 событие None (base: None от UNSPECIFIED + None от ALL = 2 -> RED)");
+        Check("R9.number_kept_after_all", HasStopNumber(server, "stop-0805-r9"),
+            "kept=" + HasStopNumber(server, "stop-0805-r9"), "номер цел после ALL (None!=Cancel)");
+        DumpRig(rig);
+        rig.Ended = true;
+    }
+
+    // R10 (дёшейшая опция, план ОдТС): секвенция UNSPECIFIED -> легитимный терминал CANCELED —
+    // «стоп не залипает»: после skip легитимный Cancel проходит полностью.
+    // База: None-событие от UNSPECIFIED + Cancel = 2 события -> RED; фикс: ровно 1 Cancel -> GREEN.
+    private static void RunR10()
+    {
+        Console.WriteLine("--- R10 секвенция UNSPECIFIED -> CANCELED: 1 событие Cancel, залипания нет ---");
+        TInvestServerRealization server = new TInvestServerRealization();
+        FakeReader reader = new FakeReader();
+        Rig rig = NewStreamRig(server, reader);
+        SeedOurStop(server, "stop-0805-r10", 9110);
+        WaitFor(() => rig.Reader.MoveNextCount > 0, 6000);
+
+        PushAndWait(rig, MakeStopEvent("stop-0805-r10", StopOrderStatusOption.StopOrderStatusUnspecified), 8000);
+        Thread.Sleep(300);
+        bool consumed = PushAndWait(rig, MakeStopEvent("stop-0805-r10", StopOrderStatusOption.StopOrderStatusCanceled), 8000);
+        Check("R10.consumed", consumed, "queue drained=" + consumed, "terminal event consumed");
+        bool got = WaitFor(() => StopEvents(rig, "stop-0805-r10").Count >= 1, 3000);
+        Thread.Sleep(400);
+        List<Order> events = StopEvents(rig, "stop-0805-r10");
+        Check("R10.one_cancel", got && events.Count == 1 && events[0].State == OrderStateType.Cancel,
+            DescribeEvents(rig, "stop-0805-r10") + " (base: None+Cancel = 2)",
+            "skip не глушит легитимный терминал: ровно 1 событие Cancel");
+        Check("R10.stop_evicted", HasStopInActive(server, "stop-0805-r10") == false,
+            "kept=" + HasStopInActive(server, "stop-0805-r10"), "стоп не залип: легитимное вытеснение");
+        Check("R10.numbers_cleaned", HasStopNumber(server, "stop-0805-r10") == false,
+            "kept=" + HasStopNumber(server, "stop-0805-r10"), "_stopOrderNumbers почищен терминалом (:6057-6060)");
+        DumpRig(rig);
+        rig.Ended = true;
+    }
+
+    // R11 (опция): Unknown(999) сквозным путём стрима — characterization: guard 1b строго
+    // ==Unspecified, неизвестный enum идёт через default-маппинг H -> None как на базе.
+    // Поведение база==фикс -> GREEN на обеих.
+    private static void RunR11()
+    {
+        Console.WriteLine("--- R11 Unknown(999) сквозной стрим: characterization, база==фикс (green on both) ---");
+        TInvestServerRealization server = new TInvestServerRealization();
+        FakeReader reader = new FakeReader();
+        Rig rig = NewStreamRig(server, reader);
+        SeedOurStop(server, "stop-0805-r11", 9111);
+        WaitFor(() => rig.Reader.MoveNextCount > 0, 6000);
+
+        bool consumed = PushAndWait(rig, MakeStopEvent("stop-0805-r11", (StopOrderStatusOption)999), 8000);
+        Check("R11.consumed", consumed, "queue drained=" + consumed, "event consumed");
+        bool got = WaitFor(() => StopEvents(rig, "stop-0805-r11").Count >= 1, 2000);
+        Thread.Sleep(300);
+        List<Order> events = StopEvents(rig, "stop-0805-r11");
+        Check("R11.unknown_none", got && events.Count == 1 && events[0].State == OrderStateType.None,
+            DescribeEvents(rig, "stop-0805-r11"),
+            "Unknown(999) -> default None + эмиссия (guard НЕ шире UNSPECIFIED, зеркало R8)");
+        Check("R11.stop_evicted", HasStopInActive(server, "stop-0805-r11") == false,
+            "kept=" + HasStopInActive(server, "stop-0805-r11"), "вытеснение как на базе");
+        Check("R11.number_kept", HasStopNumber(server, "stop-0805-r11"),
+            "kept=" + HasStopNumber(server, "stop-0805-r11"), "None!=Cancel: номерация цела");
+        DumpRig(rig);
+        rig.Ended = true;
+    }
+
     private static int Main()
     {
         try
@@ -817,7 +930,8 @@ internal static class P805StopPin
             Console.WriteLine("P805StopPin BUG-0807/bug-0805. Engine=" +
                 typeof(TInvestServerRealization).Assembly.Location + " v" +
                 System.Diagnostics.FileVersionInfo.GetVersionInfo(typeof(TInvestServerRealization).Assembly.Location).FileVersion);
-            Console.WriteLine("Ожидания пинов = ТЗ bug-0805 (review-20261201-017 it-2). RED на базе 3ba8441: R1, R5.");
+            Console.WriteLine("Ожидания пинов = ТЗ bug-0805 (review-20261201-017 it-2) + R9-R11 по plan-20261201-009 (ОдТС).");
+            Console.WriteLine("RED на базе 3ba8441: R1, R5, R9, R10. GREEN на фиксе 7b00532 — все.");
 
             RunR1();
             RunR2();
@@ -827,6 +941,9 @@ internal static class P805StopPin
             RunR6();
             RunR7();
             RunR8();
+            RunR9();
+            RunR10();
+            RunR11();
 
             Console.WriteLine("SUMMARY checks=" + _checks + " failures=" + Failures.Count);
             if (Failures.Count == 0)
