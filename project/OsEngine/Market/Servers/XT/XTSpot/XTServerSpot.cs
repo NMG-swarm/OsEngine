@@ -971,6 +971,8 @@ namespace OsEngine.Market.Servers.XT.XTSpot
             {
                 try
                 {
+                    // diag 0720 (NOT FOR PR): OnClose from socket not in active list (false-split zombie). Behavior unchanged
+                    if (sender is WebSocketDeflate closedPublic && !_webSocketPublic.Contains(closedPublic)) SendLogMessage("XTSPOT_S0720_DIAG public OnClose sender NOT in socket list. Unfixed base: Disconnect fires anyway", LogMessageType.System);
                     if (ServerStatus != ServerConnectStatus.Disconnect)
                     {
                         string message = this.GetType().Name + OsLocalization.Market.Message101 + "\n";
@@ -1145,6 +1147,8 @@ namespace OsEngine.Market.Servers.XT.XTSpot
             {
                 try
                 {
+                    // diag 0720 (NOT FOR PR): OnClose from stale private socket (reconnect zombie). Behavior unchanged
+                    if (sender is WebSocket closedPrivate && !ReferenceEquals(closedPrivate, _webSocketPrivate)) SendLogMessage("XTSPOT_S0720_DIAG private OnClose sender NOT current socket (stale). Unfixed base: Disconnect fires anyway", LogMessageType.System);
                     if (ServerStatus != ServerConnectStatus.Disconnect)
                     {
                         string message = this.GetType().Name + OsLocalization.Market.Message101 + "\n";
@@ -1291,6 +1295,13 @@ namespace OsEngine.Market.Servers.XT.XTSpot
                         {
                             _webSocketPublic.Add(newSocket);
                             webSocketPublic = newSocket;
+                            // diag 0720 (NOT FOR PR): split succeeded, new socket added to active list
+                            SendLogMessage($"XTSPOT_S0720_DIAG split: new socket Open, added. sockets={_webSocketPublic.Count}", LogMessageType.System);
+                        }
+                        else
+                        {
+                            // diag 0720 (NOT FOR PR): wait timeout - socket abandoned with handlers attached and no Close (zombie window). Behavior unchanged
+                            SendLogMessage("XTSPOT_S0720_DIAG split: new socket NOT Open after wait, abandoned (zombie window)", LogMessageType.System);
                         }
                     }
 
