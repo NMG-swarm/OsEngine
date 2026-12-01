@@ -5685,6 +5685,14 @@ namespace OsEngine.Market.Servers.TInvest
 
                         if (state.ExecutionReportStatus == OrderExecutionReportStatus.ExecutionReportStatusUnspecified)
                         {
+                            // diag b0800: печать каждого прихода UNSPECIFIED на стрим-пути; поведение не меняется
+                            long diagLotsExecuted = state.LotsExecuted;
+                            long diagLotsRequested = state.LotsRequested;
+                            string diagClassified = diagLotsExecuted > 0 && diagLotsExecuted == diagLotsRequested ? "Done"
+                                : diagLotsExecuted > 0 && diagLotsRequested > 0 ? "Partial"
+                                : diagLotsExecuted > 0 ? "Active"
+                                : "UNKNOWN_keep_prev";
+                            SendLogMessage($"DIAG0801 D1 site=stream req={state.OrderRequestId} ord={state.OrderId} sec={security.Name} exec={diagLotsExecuted} lots={diagLotsRequested} cls_by_rule={diagClassified} applied=None", LogMessageType.System);
                             order.State = OrderStateType.None;
                         }
                         else if (state.ExecutionReportStatus == OrderExecutionReportStatus.ExecutionReportStatusFill)
@@ -6242,6 +6250,17 @@ namespace OsEngine.Market.Servers.TInvest
 
                 order.State = GetStateFromExecutionReportStatus(state.ExecutionReportStatus, state.CompletionTime != null);
 
+                if (state.ExecutionReportStatus == OrderExecutionReportStatus.ExecutionReportStatusUnspecified)
+                {   // diag b0800: UNSPECIFIED дочерней заявки активного стоп-ордера; поведение не меняется
+                    long diagLotsExecuted = state.LotsExecuted;
+                    long diagLotsRequested = state.LotsRequested;
+                    string diagClassified = diagLotsExecuted > 0 && diagLotsExecuted == diagLotsRequested ? "Done"
+                        : diagLotsExecuted > 0 && diagLotsRequested > 0 ? "Partial"
+                        : diagLotsExecuted > 0 ? "Active"
+                        : "UNKNOWN_keep_prev";
+                    SendLogMessage($"DIAG0801 D2 site=child_stream parent={state.TradeOrderId} ord={state.OrderId} exec={diagLotsExecuted} lots={diagLotsRequested} cls_by_rule={diagClassified} applied=None cleanup_if_done=stopOrderNumbers_will_clear", LogMessageType.System);
+                }
+
                 if (order.State == OrderStateType.Active
                     && order.TypeOrder == OrderPriceType.Limit
                     && order.Price == 0)
@@ -6393,6 +6412,17 @@ namespace OsEngine.Market.Servers.TInvest
                 childOrder.OrderTypeTime = OrderTypeTime.GTC;
 
                 childOrder.State = GetStateFromExecutionReportStatus(state.ExecutionReportStatus, false);
+
+                if (state.ExecutionReportStatus == OrderExecutionReportStatus.ExecutionReportStatusUnspecified)
+                {   // diag b0800: UNSPECIFIED дочерней заявки исполненного стоп-ордера; поведение не меняется
+                    long diagLotsExecuted = state.LotsExecuted;
+                    long diagLotsRequested = state.LotsRequested;
+                    string diagClassified = diagLotsExecuted > 0 && diagLotsExecuted == diagLotsRequested ? "Done"
+                        : diagLotsExecuted > 0 && diagLotsRequested > 0 ? "Partial"
+                        : diagLotsExecuted > 0 ? "Active"
+                        : "UNKNOWN_keep_prev";
+                    SendLogMessage($"DIAG0801 D3 site=child_executed parent={childOrder.ParentOrderNumberMarket} ord={childOrder.NumberMarket} exec={diagLotsExecuted} lots={diagLotsRequested} cls_by_rule={diagClassified} applied=None", LogMessageType.System);
+                }
 
                 LogOrderInFullLog(childOrder, source);
 
@@ -7674,6 +7704,14 @@ namespace OsEngine.Market.Servers.TInvest
 
                         if (state.ExecutionReportStatus == OrderExecutionReportStatus.ExecutionReportStatusUnspecified)
                         {
+                            // diag b0800: печать каждого UNSPECIFIED в списке заявок; поведение не меняется
+                            long diagLotsExecuted = state.LotsExecuted;
+                            long diagLotsRequested = state.LotsRequested;
+                            string diagClassified = diagLotsExecuted > 0 && diagLotsExecuted == diagLotsRequested ? "Done"
+                                : diagLotsExecuted > 0 && diagLotsRequested > 0 ? "Partial"
+                                : diagLotsExecuted > 0 ? "Active"
+                                : "UNKNOWN_keep_prev";
+                            SendLogMessage($"DIAG0801 D4 site=list req={state.OrderRequestId} ord={state.OrderId} exec={diagLotsExecuted} lots={diagLotsRequested} cls_by_rule={diagClassified} applied=None_row_added", LogMessageType.System);
                             newOrder.State = OrderStateType.None;
                         }
                         else if (state.ExecutionReportStatus == OrderExecutionReportStatus.ExecutionReportStatusFill)
