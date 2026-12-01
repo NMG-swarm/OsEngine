@@ -1675,7 +1675,14 @@ namespace OsEngine.Market.Servers.KiteConnect
                     // Состояние уточняем штатным зондом; при находке он сам поднимет MyOrderEvent.
                     if (response.ResponseStatus != ResponseStatus.Completed || response.ErrorException != null)
                     {
+                        SendLogMessage("diag: Kite SendOrder transport-failure branch. ResponseStatus: " + response.ResponseStatus
+                            + ". StatusCode: " + response.StatusCode
+                            + ". ErrorException: " + (response.ErrorException == null ? "null" : response.ErrorException.GetType().Name + ": " + response.ErrorException.Message),
+                            LogMessageType.Error);
+
                         OrderStateType unknownState = GetOrderStatus(order);
+
+                        SendLogMessage("diag: Kite SendOrder probe result: " + unknownState, LogMessageType.Error);
 
                         if (unknownState == OrderStateType.None)
                         {

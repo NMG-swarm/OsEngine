@@ -2642,7 +2642,14 @@ namespace OsEngine.Market.Servers.Alor
                     // Состояние уточняем штатным зондом; при находке он сам поднимет MyOrderEvent.
                     if (response.ResponseStatus != ResponseStatus.Completed || response.ErrorException != null)
                     {
+                        SendLogMessage("diag: Alor SendOrder transport-failure branch. ResponseStatus: " + response.ResponseStatus
+                            + ". StatusCode: " + response.StatusCode
+                            + ". ErrorException: " + (response.ErrorException == null ? "null" : response.ErrorException.GetType().Name + ": " + response.ErrorException.Message),
+                            LogMessageType.Error);
+
                         OrderStateType unknownState = GetOrderStatus(order);
+
+                        SendLogMessage("diag: Alor SendOrder probe result: " + unknownState, LogMessageType.Error);
 
                         if (unknownState == OrderStateType.None)
                         {
