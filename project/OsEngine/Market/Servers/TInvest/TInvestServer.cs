@@ -87,6 +87,7 @@ namespace OsEngine.Market.Servers.TInvest
         public TInvestServerRealization()
         {
             Diag0262RegisterProcessExit();
+            Diag0262StartChurnDriver();
 
             Thread worker = new Thread(ConnectionCheckThread);
             worker.Name = "CheckAliveTInvest";
@@ -3403,7 +3404,87 @@ namespace OsEngine.Market.Servers.TInvest
 
         private static int _diag0262ProcExitHooked = 0;
 
-        // diag: BUG-0262 kill/crash discriminator. ProcessExit fires only on graceful exit;
+                // diag: BUG-0262 churn driver. Test-only, diag branch, never in PR.
+        // Gate: file Engine\DIAG0262_CHURN.txt next to the exe. Subscribe-waves on fresh
+        // securities drive Add (stream creation) against watchdog scans; R1-R4 reconnects
+        // overlap the Remove sites. Counters mirror the diag0262 writer traces.
+        private static int _diag0262ChurnStarted = 0;
+
+        private void Diag0262StartChurnDriver()
+        {
+            if (Interlocked.Exchange(ref _diag0262ChurnStarted, 1) == 1)
+            {
+                return;
+            }
+            Thread churnThread = new Thread(Diag0262ChurnLoop);
+            churnThread.Name = "Diag0262Churn";
+            churnThread.IsBackground = true;
+            churnThread.Start();
+        }
+
+        private void Diag0262ChurnLoop()
+        {
+            try
+            {
+                string gate = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Engine", "DIAG0262_CHURN.txt");
+                if (System.IO.File.Exists(gate) == false)
+                {
+                    SendLogMessage("diag0262 CHURN_SKIP gate_absent", LogMessageType.System);
+                    return;
+                }
+                for (int wait = 0; wait < 180; wait++)
+                {
+                    if (_securities.Count > 500)
+                    {
+                        break;
+                    }
+                    Thread.Sleep(5000);
+                }
+                if (_securities.Count <= 500)
+                {
+                    SendLogMessage("diag0262 CHURN_SKIP no_securities count=" + _securities.Count, LogMessageType.System);
+                    return;
+                }
+                SendLogMessage("diag0262 CHURN_BEGIN secs=" + _securities.Count + " wave_size=120 waves=8", LogMessageType.System);
+                int pos = 1237;
+                for (int wave = 1; wave <= 8; wave++)
+                {
+                    int ok = 0;
+                    List<Security> secs = _securities;
+                    for (int i = 0; i < 120; i++)
+                    {
+                        try
+                        {
+                            Security s = secs[(pos + i) % secs.Count];
+                            if (s == null)
+                            {
+                                continue;
+                            }
+                            Subscribe(s);
+                            ok++;
+                        }
+                        catch (Exception error)
+                        {
+                            SendLogMessage("diag0262 CHURN_ERR wave=" + wave + " " + error.Message, LogMessageType.Error);
+                        }
+                    }
+                    pos = (pos + 120) % secs.Count;
+                    List<MarketDataStreamWrapper> snap = _marketDataStreams;
+                    SendLogMessage("diag0262 CHURN_STEP wave=" + wave + " ok=" + ok
+                        + " list=" + (snap == null ? -1 : snap.Count)
+                        + " writes=" + _diag0262Writes + " adds=" + _diag0262Adds
+                        + " removes=" + _diag0262Removes + " clears=" + _diag0262Clears
+                        + " ticks=" + _diag0262Ticks, LogMessageType.System);
+                    Thread.Sleep(65000);
+                }
+                SendLogMessage("diag0262 CHURN_DONE", LogMessageType.System);
+            }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine("diag0262 CHURN_FATAL: " + error);
+            }
+        }
+// diag: BUG-0262 kill/crash discriminator. ProcessExit fires only on graceful exit;
         // process gone without PROC-EXIT line = crash or external TerminateProcess.
         private void Diag0262RegisterProcessExit()
         {
