@@ -124,12 +124,36 @@ namespace OsEngine.Market.Servers.GateIoData
 
         // reload не должен дописывать в список дубли — это бесконечная память; ключ тройной
         // (NameId|Name|NameClass): у GateIoData spot и futures делят NameId для одного тикера,
-        // различает только NameClass. Как матчит слияние бумаг в AServer
-        private readonly HashSet<string> _knownSecurityKeys = new HashSet<string>();
+        // различает только NameClass. Как матчит слияние бумаг в AServer. В словаре — бумага
+        // предыдущей выгрузки: дубль не отбрасывается, а обновляет её параметры (last-wins)
+        private readonly Dictionary<string, Security> _knownSecurityKeys = new Dictionary<string, Security>();
+
+        // Оракул логирования: сколько бумаг обновили параметры за одну выгрузку
+        private int _duplicateUpdatesOnLoad;
 
         private static string SecurityKey(Security security)
         {
             return security.NameId + "|" + security.Name + "|" + security.NameClass;
+        }
+
+        // Зеркало else-ветви мержа AServer: при дубле обновляем существующую бумагу in place (last-wins).
+        // Площадка перезаписывает дефолтами незаполненные поля — ровно как мерж мастера
+        private static void UpdateSecurityFromDuplicate(Security target, Security source)
+        {
+            target.Lot = source.Lot;
+            target.PriceStepCost = source.PriceStepCost;
+            target.PriceStep = source.PriceStep;
+            target.VolumeStep = source.VolumeStep;
+            target.DecimalsVolume = source.DecimalsVolume;
+            target.Decimals = source.Decimals;
+            target.Strike = source.Strike;
+            target.State = source.State;
+            target.Expiration = source.Expiration;
+            target.MarginBuy = source.MarginBuy;
+            target.MarginSell = source.MarginSell;
+            target.MinTradeAmount = source.MinTradeAmount;
+            target.PriceLimitHigh = source.PriceLimitHigh;
+            target.PriceLimitLow = source.PriceLimitLow;
         }
 
         public void GetSecurities()
@@ -139,12 +163,13 @@ namespace OsEngine.Market.Servers.GateIoData
             try
             {
                 // набор ключей перестраивается от текущего списка на каждом входе, чтобы
-                // повторная загрузка не добавляла дубли
+                // повторная загрузка не добавляла дубли; индексное присваивание, не Add
                 _knownSecurityKeys.Clear();
+                _duplicateUpdatesOnLoad = 0;
 
                 for (int i = 0; i < _securities.Count; i++)
                 {
-                    _knownSecurityKeys.Add(SecurityKey(_securities[i]));
+                    _knownSecurityKeys[SecurityKey(_securities[i])] = _securities[i];
                 }
 
                 GetSpotSecurities();
@@ -161,6 +186,11 @@ namespace OsEngine.Market.Servers.GateIoData
             if (_securities.Count > 0)
             {
                 SendLogMessage($"{_securities.Count} securities loaded", LogMessageType.System);
+            }
+
+            if (_duplicateUpdatesOnLoad > 0)
+            {
+                SendLogMessage($"Securities reload: {_duplicateUpdatesOnLoad} securities updated on duplicate", LogMessageType.System);
             }
 
             SecurityEvent?.Invoke(_securities);
@@ -198,8 +228,19 @@ namespace OsEngine.Market.Servers.GateIoData
                         security.PriceStepCost = 0;
                         security.Lot = 1;
 
-                        if (_knownSecurityKeys.Add(SecurityKey(security)))
+                        if (_knownSecurityKeys.TryGetValue(SecurityKey(security), out Security knownSecurity))
                         {
+                            UpdateSecurityFromDuplicate(knownSecurity, security);
+                            _duplicateUpdatesOnLoad++;
+
+                            if (_duplicateUpdatesOnLoad <= 3)
+                            {
+                                SendLogMessage($"Security updated on duplicate: {SecurityKey(security)}", LogMessageType.System);
+                            }
+                        }
+                        else
+                        {
+                            _knownSecurityKeys[SecurityKey(security)] = security;
                             _securities.Add(security);
                         }
                     }
@@ -249,8 +290,19 @@ namespace OsEngine.Market.Servers.GateIoData
                             security.PriceStepCost = 0;
                             security.Lot = 1;
 
-                            if (_knownSecurityKeys.Add(SecurityKey(security)))
+                            if (_knownSecurityKeys.TryGetValue(SecurityKey(security), out Security knownSecurity))
                             {
+                                UpdateSecurityFromDuplicate(knownSecurity, security);
+                                _duplicateUpdatesOnLoad++;
+
+                                if (_duplicateUpdatesOnLoad <= 3)
+                                {
+                                    SendLogMessage($"Security updated on duplicate: {SecurityKey(security)}", LogMessageType.System);
+                                }
+                            }
+                            else
+                            {
+                                _knownSecurityKeys[SecurityKey(security)] = security;
                                 _securities.Add(security);
                             }
                         }

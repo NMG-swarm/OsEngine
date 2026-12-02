@@ -313,6 +313,39 @@ namespace OsEngine.Market.Servers.Woo
 
         private RateGate _rateGateSecurities = new RateGate(1, TimeSpan.FromMilliseconds(100));
 
+        // reload не должен дописывать в список дубли — это бесконечная память; ключ тройной
+        // (NameId|Name|NameClass), как матчит слияние бумаг в AServer. В словаре — бумага
+        // предыдущей выгрузки: дубль не отбрасывается, а обновляет её параметры (last-wins)
+        private readonly Dictionary<string, Security> _knownSecurityKeys = new Dictionary<string, Security>();
+
+        // Оракул логирования: сколько бумаг обновили параметры за одну выгрузку
+        private int _duplicateUpdatesOnLoad;
+
+        private static string SecurityKey(Security security)
+        {
+            return security.NameId + "|" + security.Name + "|" + security.NameClass;
+        }
+
+        // Зеркало else-ветви мержа AServer: при дубле обновляем существующую бумагу in place (last-wins).
+        // Площадка перезаписывает дефолтами незаполненные поля — ровно как мерж мастера
+        private static void UpdateSecurityFromDuplicate(Security target, Security source)
+        {
+            target.Lot = source.Lot;
+            target.PriceStepCost = source.PriceStepCost;
+            target.PriceStep = source.PriceStep;
+            target.VolumeStep = source.VolumeStep;
+            target.DecimalsVolume = source.DecimalsVolume;
+            target.Decimals = source.Decimals;
+            target.Strike = source.Strike;
+            target.State = source.State;
+            target.Expiration = source.Expiration;
+            target.MarginBuy = source.MarginBuy;
+            target.MarginSell = source.MarginSell;
+            target.MinTradeAmount = source.MinTradeAmount;
+            target.PriceLimitHigh = source.PriceLimitHigh;
+            target.PriceLimitLow = source.PriceLimitLow;
+        }
+
         public void GetSecurities()
         {
             if (_securities == null)
@@ -321,6 +354,16 @@ namespace OsEngine.Market.Servers.Woo
             }
 
             _rateGateSecurities.WaitToProceed();
+
+            // набор ключей перестраивается от текущего списка на каждом входе, чтобы
+            // повторная загрузка не добавляла дубли; индексное присваивание, не Add
+            _knownSecurityKeys.Clear();
+            _duplicateUpdatesOnLoad = 0;
+
+            for (int i = 0; i < _securities.Count; i++)
+            {
+                _knownSecurityKeys[SecurityKey(_securities[i])] = _securities[i];
+            }
 
             try
             {
@@ -374,7 +417,26 @@ namespace OsEngine.Market.Servers.Woo
 
                             newSecurity.VolumeStep = item.baseTick.ToDecimal();
 
-                            _securities.Add(newSecurity);
+                            if (_knownSecurityKeys.TryGetValue(SecurityKey(newSecurity), out Security knownSecurity))
+                            {
+                                UpdateSecurityFromDuplicate(knownSecurity, newSecurity);
+                                _duplicateUpdatesOnLoad++;
+
+                                if (_duplicateUpdatesOnLoad <= 3)
+                                {
+                                    SendLogMessage($"Security updated on duplicate: {SecurityKey(newSecurity)}", LogMessageType.System);
+                                }
+                            }
+                            else
+                            {
+                                _knownSecurityKeys[SecurityKey(newSecurity)] = newSecurity;
+                                _securities.Add(newSecurity);
+                            }
+                        }
+
+                        if (_duplicateUpdatesOnLoad > 0)
+                        {
+                            SendLogMessage($"Securities reload: {_duplicateUpdatesOnLoad} securities updated on duplicate", LogMessageType.System);
                         }
 
                         SecurityEvent?.Invoke(_securities);
