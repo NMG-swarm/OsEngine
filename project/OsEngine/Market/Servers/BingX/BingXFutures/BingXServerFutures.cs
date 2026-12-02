@@ -737,6 +737,9 @@ namespace OsEngine.Market.Servers.BingX.BingXFutures
 
                 for (int attempt = 0; ; attempt++)
                 {
+                    // diag BUG-0812: замер фактической частоты отправки klines-запросов per-attempt (diag-коммит, в PR не попадает)
+                    SendLogMessage("DIAG-0811 SEND utc=" + DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ") + " symbol=" + nameSec + " interval=" + tameFrame + " limit=" + limit + " attempt=" + (attempt + 1), LogMessageType.System);
+
                     string timeStamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString();
 
                     string parameters = "";
@@ -774,6 +777,9 @@ namespace OsEngine.Market.Servers.BingX.BingXFutures
 
                         responseMessage = client.Execute(request);
                     }
+
+                    // diag BUG-0812: UTC-таймстамп приёма + полная сериализация ответа на каждой попытке (diag-коммит, в PR не попадает)
+                    SendLogMessage("DIAG-0811 RECV utc=" + DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ") + " symbol=" + nameSec + " http=" + responseMessage.StatusCode + " status=" + responseMessage.ResponseStatus + " body=" + responseMessage.Content + " attempt=" + (attempt + 1), LogMessageType.System);
 
                     // bug-0749: RestSharp не бросает сетевые/TLS-ошибки, они в ответе; без этой ветки отказ молча проглатывается
                     if (responseMessage.ResponseStatus != ResponseStatus.Completed || responseMessage.ErrorException != null)
