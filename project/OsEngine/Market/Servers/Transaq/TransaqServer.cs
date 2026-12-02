@@ -2283,7 +2283,10 @@ namespace OsEngine.Market.Servers.Transaq
                 _tidToKey[transactionId] = (order.NumberUser, order.TypeOrder);
                 _keyToTid[order.NumberUser] = transactionId;
 
-                while (_tidToKey.Count > OrderKeysCap && _tidInsertionOrder.Count > 0)
+                // bug-0251 Q-2b: RelocateOrderKey добавляет новый tid в очередь и не снимает старый —
+                // без слива по длине очереди она растёт до Dispose (:375-380); TryGetValue уже фильтрует фантомы
+                while ((_tidToKey.Count > OrderKeysCap || _tidInsertionOrder.Count > OrderKeysCap)
+                    && _tidInsertionOrder.Count > 0)
                 {
                     int oldTid = _tidInsertionOrder.Dequeue();
 
@@ -2388,6 +2391,12 @@ namespace OsEngine.Market.Servers.Transaq
             return false;
         }
 
+        // bug-0251 Q-2a: дедуп «номер не восстановлен» по tid (урок 0173), кап 500 со сбросом —
+        // при потере маппинга поток статусов не должен валить Error на каждое эхо
+        private readonly HashSet<int> _unrecoveredTidsWarned = new HashSet<int>();
+
+        private readonly object _unrecoveredTidsLocker = new object();
+
         private int ResolveLocalNumberUser(TransaqEntity.Order order)
         {
             if (string.IsNullOrEmpty(order.Brokerref) == false
@@ -2407,7 +2416,26 @@ namespace OsEngine.Market.Servers.Transaq
                     }
                 }
 
-                SendLogMessage($"Локальный номер ордера не восстановлен. Status {order.Status}, Transactionid {order.Transactionid}, Orderno {order.Orderno}", LogMessageType.Error);
+                bool firstForTid = false;
+
+                lock (_unrecoveredTidsLocker)
+                {
+                    if (_unrecoveredTidsWarned.Contains(msgTid) == false)
+                    {
+                        if (_unrecoveredTidsWarned.Count >= 500)
+                        {
+                            _unrecoveredTidsWarned.Clear();
+                        }
+
+                        _unrecoveredTidsWarned.Add(msgTid);
+                        firstForTid = true;
+                    }
+                }
+
+                if (firstForTid)
+                {
+                    SendLogMessage($"Локальный номер ордера не восстановлен. Status {order.Status}, Transactionid {order.Transactionid}, Orderno {order.Orderno}", LogMessageType.Error);
+                }
 
                 return msgTid;
             }
@@ -3314,7 +3342,25 @@ namespace OsEngine.Market.Servers.Transaq
                         newOrder.State = OrderStateType.Active;
                     }
 
-                    _activeOrders.Add(lostActiveOrder);
+                    // bug-0251 U-38: одна запись на tid. После move активный поток может принести
+                    // новый статус, пока старая запись ещё жива — синхронизируем NumberMarket
+                    // по месту вместо дубля; move-поток (re-key + починка tid) само-лечится
+                    bool activeUpdated = false;
+
+                    for (int j = 0; j < _activeOrders.Count; j++)
+                    {
+                        if (_activeOrders[j].Transactionid == lostActiveOrder.Transactionid)
+                        {
+                            _activeOrders[j].NumberMarket = lostActiveOrder.NumberMarket;
+                            activeUpdated = true;
+                            break;
+                        }
+                    }
+
+                    if (activeUpdated == false)
+                    {
+                        _activeOrders.Add(lostActiveOrder);
+                    }
                 }
                 else if (order.Status == "cancelled" ||
                          order.Status == "expired" ||
@@ -3331,15 +3377,13 @@ namespace OsEngine.Market.Servers.Transaq
 
                     RemoveOrderKey(Convert.ToInt32(order.Transactionid));
 
-                    if (_activeOrders.Count > 0)
+                    // bug-0251 U-38: снимать ВСЕ совпадения по orderno — после move без re-key
+                    // на одном orderno остаются запись со старым tid и с новым, снятие первого оставляло фантом
+                    for (int j = _activeOrders.Count - 1; j > -1; j--)
                     {
-                        for (int j = 0; j < _activeOrders.Count; j++)
+                        if (_activeOrders[j].NumberMarket == newOrder.NumberMarket)
                         {
-                            if (_activeOrders[j].NumberMarket == newOrder.NumberMarket)
-                            {
-                                _activeOrders.Remove(_activeOrders[j]);
-                                break;
-                            }
+                            _activeOrders.RemoveAt(j);
                         }
                     }
                 }
@@ -3349,15 +3393,12 @@ namespace OsEngine.Market.Servers.Transaq
 
                     RemoveOrderKey(Convert.ToInt32(order.Transactionid));
 
-                    if (_activeOrders.Count > 0)
+                    // bug-0251 U-38: снятие всех совпадений по orderno (см. cancelled-группу)
+                    for (int j = _activeOrders.Count - 1; j > -1; j--)
                     {
-                        for (int j = 0; j < _activeOrders.Count; j++)
+                        if (_activeOrders[j].NumberMarket == newOrder.NumberMarket)
                         {
-                            if (_activeOrders[j].NumberMarket == newOrder.NumberMarket)
-                            {
-                                _activeOrders.Remove(_activeOrders[j]);
-                                break;
-                            }
+                            _activeOrders.RemoveAt(j);
                         }
                     }
                 }
