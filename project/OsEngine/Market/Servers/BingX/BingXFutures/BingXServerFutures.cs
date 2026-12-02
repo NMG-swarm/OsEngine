@@ -770,14 +770,11 @@ namespace OsEngine.Market.Servers.BingX.BingXFutures
                         ResponseFuturesBingX<CandlestickChartDataFutures> response =
                             JsonConvert.DeserializeAnonymousType(responseMessage.Content, new ResponseFuturesBingX<CandlestickChartDataFutures>());
 
-                        // if the start and end date of the candles is incorrect, the exchange sends one last candle instead of an error
-                        if (response.code == "0" && response.data.Count != 1)
+                        // code "0" is a success at any data count: a narrow window legitimately holds one candle.
+                        // A non-zero code is always an error and must not be hidden by a one-candle payload
+                        if (response.code == "0")
                         {
                             return ConvertCandles(response.data);
-                        }
-                        else if (response.data.Count == 1)
-                        {
-                            return null;
                         }
                         else
                         {
@@ -881,7 +878,7 @@ namespace OsEngine.Market.Servers.BingX.BingXFutures
             string interval = GetInterval(timeFrameBuilder.TimeFrameTimeSpan);
 
             DateTime startTimeData = startTime;
-            DateTime partEndTime = startTimeData.AddMinutes(timeFrameBuilder.TimeFrameTimeSpan.TotalMinutes * 1200);
+            DateTime partEndTime = GetPartEndTime(startTimeData, timeFrameBuilder, endTime);
 
             do
             {
@@ -892,7 +889,20 @@ namespace OsEngine.Market.Servers.BingX.BingXFutures
 
                 candles = RequestCandleHistory(security.Name, interval, 1200, from, to); // maximum 1440 candles
 
-                if (candles == null || candles.Count == 0)
+                // null means the request failed: before anything is loaded it is reported to the caller as null
+                // (failure and "no data" must not look the same); with a loaded part the partial result is kept.
+                // An empty list here is a legitimate empty window, not a failure
+                if (candles == null)
+                {
+                    if (allCandles.Count == 0)
+                    {
+                        return null;
+                    }
+
+                    break;
+                }
+
+                if (candles.Count == 0)
                 {
                     break;
                 }
@@ -921,21 +931,36 @@ namespace OsEngine.Market.Servers.BingX.BingXFutures
                 allCandles.AddRange(candles);
 
                 startTimeData = partEndTime;
-                partEndTime = startTimeData.AddMinutes(timeFrameBuilder.TimeFrameTimeSpan.TotalMinutes * 1200);
+                partEndTime = GetPartEndTime(startTimeData, timeFrameBuilder, endTime);
 
-                if (startTimeData >= DateTime.UtcNow)
+                if (startTimeData >= endTime || startTimeData >= DateTime.UtcNow)
                 {
                     break;
-                }
-
-                if (partEndTime > DateTime.UtcNow)
-                {
-                    partEndTime = DateTime.UtcNow;
                 }
             }
             while (true);
 
             return allCandles;
+        }
+
+        private DateTime GetPartEndTime(DateTime startTimeData, TimeFrameBuilder timeFrameBuilder, DateTime endTime)
+        {
+            // A chunk must not widen the request past endTime or into the future:
+            // on an out-of-range window the exchange answers in undocumented forms
+            // (one candle or a fresh series up to now), indistinguishable from real data
+            DateTime partEndTime = startTimeData.AddMinutes(timeFrameBuilder.TimeFrameTimeSpan.TotalMinutes * 1200);
+
+            if (partEndTime > endTime)
+            {
+                partEndTime = endTime;
+            }
+
+            if (partEndTime > DateTime.UtcNow)
+            {
+                partEndTime = DateTime.UtcNow;
+            }
+
+            return partEndTime;
         }
 
         private bool CheckTime(DateTime startTime, DateTime endTime, DateTime actualTime)
