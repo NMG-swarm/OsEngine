@@ -287,6 +287,11 @@ namespace OsEngine.Market.Servers.BingX.BingXFutures
 
         private RateGate _generalRateGate3 = new RateGate(100, TimeSpan.FromSeconds(1));
 
+        // bug-0811: seams for the candle HTTP path and retry delay, unit-test-only; null = штатный путь (client.Execute, Thread.Sleep)
+        private Func<string, string, string, IRestResponse> _candleHttpGetOverride;
+
+        private Action<int> _candleRetryDelayOverride;
+
         private string _publicKey;
 
         private string _secretKey;
@@ -724,75 +729,117 @@ namespace OsEngine.Market.Servers.BingX.BingXFutures
             try
             {
                 string endPoint = "/openApi/swap/v3/quote/klines";
-                string timeStamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString();
 
-                string parameters = "";
-                if (fromTimeStamp != 0 && toTimeStamp != 0)
+                // bug-0811: BingX отдаёт 100410 (FREQUENCY_LIMIT) спорадически, не детерминированно от частоты (tr#506 + KCAP-зонд).
+                // Одинокий такой ответ не должен ронять окно истории: до 2 ретраев с паузами 15 с/45 с ±5 с, timeStamp/sign пересобираются на каждую попытку.
+                int[] retryDelaysMs = new int[] { 15000, 45000 };
+                Random jitter = new Random();
+
+                for (int attempt = 0; ; attempt++)
                 {
-                    parameters = $"symbol={nameSec}&interval={tameFrame}&startTime={fromTimeStamp}&endTime={toTimeStamp}&limit={limit}&timestamp={timeStamp}";
-                }
-                else
-                {
-                    parameters = $"symbol={nameSec}&interval={tameFrame}&limit={limit}&timestamp={timeStamp}";
-                }
+                    string timeStamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString();
 
-                string sign = CalculateHmacSha256(parameters);
-                string requestUri = $"{endPoint}?{parameters}"; // &signature={sign}
-
-                RestClient client = new RestClient(_baseUrl);
-
-                if (_myProxy != null)
-                {
-                    client.Proxy = _myProxy;
-                }
-
-                RestRequest request = new RestRequest(requestUri, Method.GET);
-
-                request.AddParameter("timestamp", timeStamp);
-                request.AddParameter("signature", sign);
-                request.AddHeader("X-BX-APIKEY", _publicKey);
-
-                IRestResponse responseMessage = client.Execute(request);
-
-                // bug-0749: RestSharp не бросает сетевые/TLS-ошибки, они в ответе; без этой ветки отказ молча проглатывается
-                if (responseMessage.ResponseStatus != ResponseStatus.Completed || responseMessage.ErrorException != null)
-                {
-                    SendLogMessage("RequestCandleHistory error. Url: " + request.Resource + ". ResponseStatus: "
-                        + responseMessage.ResponseStatus + ". StatusCode: " + responseMessage.StatusCode + ". Error: "
-                        + (responseMessage.ErrorException != null ? responseMessage.ErrorException.ToString() : responseMessage.ErrorMessage),
-                        LogMessageType.Error);
-                }
-
-                if (responseMessage.StatusCode == HttpStatusCode.OK)
-                {
-                    try
+                    string parameters = "";
+                    if (fromTimeStamp != 0 && toTimeStamp != 0)
                     {
-                        ResponseFuturesBingX<CandlestickChartDataFutures> response =
-                            JsonConvert.DeserializeAnonymousType(responseMessage.Content, new ResponseFuturesBingX<CandlestickChartDataFutures>());
+                        parameters = $"symbol={nameSec}&interval={tameFrame}&startTime={fromTimeStamp}&endTime={toTimeStamp}&limit={limit}&timestamp={timeStamp}";
+                    }
+                    else
+                    {
+                        parameters = $"symbol={nameSec}&interval={tameFrame}&limit={limit}&timestamp={timeStamp}";
+                    }
 
-                        // if the start and end date of the candles is incorrect, the exchange sends one last candle instead of an error
-                        if (response.code == "0" && response.data.Count != 1)
+                    string sign = CalculateHmacSha256(parameters);
+                    string requestUri = $"{endPoint}?{parameters}"; // &signature={sign}
+
+                    IRestResponse responseMessage;
+                    if (_candleHttpGetOverride != null)
+                    {
+                        responseMessage = _candleHttpGetOverride(requestUri, timeStamp, sign);
+                    }
+                    else
+                    {
+                        RestClient client = new RestClient(_baseUrl);
+
+                        if (_myProxy != null)
                         {
-                            return ConvertCandles(response.data);
+                            client.Proxy = _myProxy;
                         }
-                        else if (response.data.Count == 1)
+
+                        RestRequest request = new RestRequest(requestUri, Method.GET);
+
+                        request.AddParameter("timestamp", timeStamp);
+                        request.AddParameter("signature", sign);
+                        request.AddHeader("X-BX-APIKEY", _publicKey);
+
+                        responseMessage = client.Execute(request);
+                    }
+
+                    // bug-0749: RestSharp не бросает сетевые/TLS-ошибки, они в ответе; без этой ветки отказ молча проглатывается
+                    if (responseMessage.ResponseStatus != ResponseStatus.Completed || responseMessage.ErrorException != null)
+                    {
+                        SendLogMessage("RequestCandleHistory error. Url: " + requestUri + ". ResponseStatus: "
+                            + responseMessage.ResponseStatus + ". StatusCode: " + responseMessage.StatusCode + ". Error: "
+                            + (responseMessage.ErrorException != null ? responseMessage.ErrorException.ToString() : responseMessage.ErrorMessage),
+                            LogMessageType.Error);
+                        return null;
+                    }
+
+                    // bug-0811: детект 100410 по body-code ДО парсинга: в форме tr#506 тело без data, и парсинг бросает его в catch
+                    if (responseMessage.StatusCode == HttpStatusCode.OK && responseMessage.Content != null
+                        && responseMessage.Content.Contains("\"code\":\"100410\""))
+                    {
+                        if (attempt < retryDelaysMs.Length)
                         {
-                            return null;
-                        }
-                        else
-                        {
-                            SendLogMessage($"RequestCandleHistory> Error: code {response.code}", LogMessageType.Error);
+                            int delayMs = retryDelaysMs[attempt] + jitter.Next(-5000, 5001);
+                            SendLogMessage($"Eng:RequestCandleHistory FREQUENCY_LIMIT, retry {attempt + 1} after {delayMs / 1000}s" +
+                                $"_Ru:RequestCandleHistory FREQUENCY_LIMIT 100410, повтор {attempt + 1} через {delayMs / 1000} сек_", LogMessageType.System);
+                            if (_candleRetryDelayOverride != null)
+                            {
+                                _candleRetryDelayOverride(delayMs);
+                            }
+                            else
+                            {
+                                Thread.Sleep(delayMs);
+                            }
+                            continue;
                         }
                     }
-                    catch
+
+                    if (responseMessage.StatusCode == HttpStatusCode.OK)
                     {
-                        JsonErrorResponse responseError = JsonConvert.DeserializeAnonymousType(responseMessage.Content, new JsonErrorResponse());
-                        SendLogMessage($"RequestCandleHistory> Http State Code: {responseError.code} - message: {responseError.msg}", LogMessageType.Error);
+                        try
+                        {
+                            ResponseFuturesBingX<CandlestickChartDataFutures> response =
+                                JsonConvert.DeserializeAnonymousType(responseMessage.Content, new ResponseFuturesBingX<CandlestickChartDataFutures>());
+
+                            // if the start and end date of the candles is incorrect, the exchange sends one last candle instead of an error
+                            if (response.code == "0" && response.data.Count != 1)
+                            {
+                                return ConvertCandles(response.data);
+                            }
+                            else if (response.data.Count == 1)
+                            {
+                                return null;
+                            }
+                            else
+                            {
+                                SendLogMessage($"RequestCandleHistory> Error: code {response.code}", LogMessageType.Error);
+                            }
+                        }
+                        catch
+                        {
+                            JsonErrorResponse responseError = JsonConvert.DeserializeAnonymousType(responseMessage.Content, new JsonErrorResponse());
+                            SendLogMessage($"RequestCandleHistory> Http State Code: {responseError.code} - message: {responseError.msg}", LogMessageType.Error);
+                        }
                     }
-                }
-                else
-                {
-                    SendLogMessage($"RequestCandleHistory> Http State Code: {responseMessage.StatusCode} - {responseMessage.Content}", LogMessageType.Error);
+                    else
+                    {
+                        // bug-0811: добавлен числовой HTTP-статус — ToString enum отдаёт имя (TooManyRequests), а замеру/логу нужны номера 429/418 (запинено харнессом T11/T12)
+                        SendLogMessage($"RequestCandleHistory> Http State Code: {responseMessage.StatusCode} ({(int)responseMessage.StatusCode}) - {responseMessage.Content}", LogMessageType.Error);
+                    }
+
+                    break;
                 }
             }
             catch (Exception exception)
