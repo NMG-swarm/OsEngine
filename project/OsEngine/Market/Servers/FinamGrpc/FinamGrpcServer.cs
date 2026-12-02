@@ -4617,6 +4617,9 @@ namespace OsEngine.Market.Servers.FinamGrpc
                 {
                     // явный запрос статуса от хаба — эмитим всегда, минуя дедуп (хаб реагирует только на события)
                     EmitOrderForce(converted, generation);
+                    // DIAG-0469: окно реконсиляции от явного GetOrderStatus строится из order.TimeCreate
+                    SendLogMessage("[DIAG-0469] GetOrderStatus reconcile from order.TimeCreate=" + order.TimeCreate.ToString("yyyy-MM-dd HH:mm:ss.fff")
+                        + " account=" + MaskDiagAccount(accountId) + " order=" + exchangeOrderId, LogMessageType.System);
                     ReconcileTrades(accountId, exchangeOrderId, order.TimeCreate, generation, true);
                     return converted.State;
                 }
@@ -5429,6 +5432,7 @@ namespace OsEngine.Market.Servers.FinamGrpc
             }
 
             DateTime oldest = MoscowNow().AddDays(-7);
+            string diagOldestOrigin = "base7d"; // DIAG-0469
 
             for (int i = 0; i < states.Count; i++)
             {
@@ -5448,6 +5452,7 @@ namespace OsEngine.Market.Servers.FinamGrpc
                     if (orderTime < oldest)
                     {
                         oldest = orderTime;
+                        diagOldestOrigin = "order_transact_at"; // DIAG-0469
                     }
                 }
             }
@@ -5459,8 +5464,13 @@ namespace OsEngine.Market.Servers.FinamGrpc
                 if (_tradeRecoveryWatermarks.TryGetValue(accountId, out watermark) && watermark < oldest)
                 {
                     oldest = watermark;
+                    diagOldestOrigin = "watermark"; // DIAG-0469
                 }
             }
+
+            // DIAG-0469: источник нижней границы окна реконсиляции
+            SendLogMessage("[DIAG-0469] ReconcileAccountData oldest=" + oldest.ToString("yyyy-MM-dd HH:mm:ss.fff")
+                + " origin=" + diagOldestOrigin + " account=" + MaskDiagAccount(accountId) + " states=" + states.Count, LogMessageType.System);
 
             ReconcileTrades(accountId, null, oldest, currentGeneration);
         }
@@ -5470,6 +5480,14 @@ namespace OsEngine.Market.Servers.FinamGrpc
             long currentGeneration = generation ?? _generation;
             DateTime start = from == DateTime.MinValue ? MoscowNow().AddDays(-1) : from.AddMinutes(-1);
             DateTime end = MoscowNow().AddMinutes(1);
+
+            // DIAG-0469: фиксация окна реконсиляции и его источника (from) до бисекции
+            SendLogMessage("[DIAG-0469] ReconcileTrades enter account=" + MaskDiagAccount(accountId) + " order=" + (orderId == null ? "ALL" : orderId)
+                + " from=" + (from == DateTime.MinValue ? "MinValue" : from.ToString("yyyy-MM-dd HH:mm:ss.fff"))
+                + " forceEmit=" + forceEmit + " gen=" + currentGeneration, LogMessageType.System);
+            SendLogMessage("[DIAG-0469] ReconcileTrades window start=" + start.ToString("yyyy-MM-dd HH:mm:ss.fff")
+                + " end=" + end.ToString("yyyy-MM-dd HH:mm:ss.fff") + " span_days=" + (end - start).TotalDays.ToString("0.###"), LogMessageType.System);
+
             List<AccountTrade> trades = LoadAccountTrades(accountId, orderId, start, end);
 
             if (currentGeneration != _generation)
@@ -5508,25 +5526,61 @@ namespace OsEngine.Market.Servers.FinamGrpc
             }
 
             WaitRateGate("AccountTrades");
-            TradesResponse response = _accountsClient.Trades(new TradesRequest
+            string diagWindow = "utc_start=" + ToUtc(start).ToString("yyyy-MM-dd HH:mm:ss.fff") + " utc_end=" + ToUtc(end).ToString("yyyy-MM-dd HH:mm:ss.fff")
+                + " span_sec=" + (end - start).TotalSeconds.ToString("0.###"); // DIAG-0469
+            SendLogMessage("[DIAG-0469] Trades request account=" + MaskDiagAccount(accountId) + " order_filter=" + (orderId == null ? "ALL" : orderId)
+                + " " + diagWindow, LogMessageType.System);
+            TradesResponse response;
+
+            try
             {
-                AccountId = accountId,
-                Limit = 100,
-                Interval = new Interval
+                response = _accountsClient.Trades(new TradesRequest
                 {
-                    StartTime = Timestamp.FromDateTime(ToUtc(start)),
-                    EndTime = Timestamp.FromDateTime(ToUtc(end))
-                }
-            }, CreateMetadata(), DateTime.UtcNow.AddSeconds(30));
+                    AccountId = accountId,
+                    Limit = 100,
+                    Interval = new Interval
+                    {
+                        StartTime = Timestamp.FromDateTime(ToUtc(start)),
+                        EndTime = Timestamp.FromDateTime(ToUtc(end))
+                    }
+                }, CreateMetadata(), DateTime.UtcNow.AddSeconds(30));
+            }
+            catch (RpcException error)
+            {
+                // DIAG-0469: серверный отказ с полным статусом — различает InvalidArgument от Finam и локальную ошибку канала
+                SendLogMessage("[DIAG-0469] Trades RpcException status=" + error.StatusCode + " detail=" + MaskDiagText(error.Status.Detail, accountId)
+                    + " trailers=" + MaskDiagText(error.Trailers.ToString(), accountId) + " " + diagWindow, LogMessageType.System);
+                throw;
+            }
+            catch (Exception error)
+            {
+                SendLogMessage("[DIAG-0469] Trades call failed " + MaskDiagText(error.ToString(), accountId) + " " + diagWindow, LogMessageType.System);
+                throw;
+            }
 
             if (response == null)
             {
+                SendLogMessage("[DIAG-0469] Trades response NULL " + diagWindow, LogMessageType.System);
                 return result;
+            }
+
+            // DIAG-0469: полная сериализация приёма точки бага (кап 50 на окно с явной отметкой усечения)
+            SendLogMessage("[DIAG-0469] Trades response count=" + response.Trades.Count + " " + diagWindow, LogMessageType.System);
+
+            for (int i = 0; i < response.Trades.Count && i < 50; i++)
+            {
+                SendLogMessage("[DIAG-0469] Trades[" + i + "] " + MaskDiagText(response.Trades[i].ToString(), accountId), LogMessageType.System);
+            }
+
+            if (response.Trades.Count > 50)
+            {
+                SendLogMessage("[DIAG-0469] Trades serialization truncated at 50 of " + response.Trades.Count, LogMessageType.System);
             }
 
             if (response.Trades.Count >= 100 && end - start > TimeSpan.FromSeconds(1))
             {
                 DateTime middle = new DateTime(start.Ticks + (end.Ticks - start.Ticks) / 2, start.Kind);
+                SendLogMessage("[DIAG-0469] Trades bisect count>=100 split middle=" + middle.ToString("yyyy-MM-dd HH:mm:ss.fff") + " " + diagWindow, LogMessageType.System);
                 result.AddRange(LoadAccountTrades(accountId, orderId, start, middle));
                 result.AddRange(LoadAccountTrades(accountId, orderId, middle, end));
                 return result;
@@ -5538,7 +5592,7 @@ namespace OsEngine.Market.Servers.FinamGrpc
                 // Не бросаем исключение — иначе реконсиляция зацикливается на «отравленном» окне;
                 // отдаём собранное (дедуп отсечёт повторы) и честно фиксируем неполноту в лог
                 SendLogMessage("Finam account trades reached the 100-item limit at the minimum recovery interval for "
-                    + accountId + " [" + start.ToString("yyyy-MM-dd HH:mm:ss") + " - " + end.ToString("yyyy-MM-dd HH:mm:ss")
+                    + MaskDiagAccount(accountId) + " [" + start.ToString("yyyy-MM-dd HH:mm:ss") + " - " + end.ToString("yyyy-MM-dd HH:mm:ss")
                     + "]. Returning partial data, reconciliation may be incomplete for this window.", LogMessageType.Error);
             }
 
@@ -5558,6 +5612,37 @@ namespace OsEngine.Market.Servers.FinamGrpc
             DateTime firstTime = first.Timestamp == null ? DateTime.MinValue : first.Timestamp.ToDateTime();
             DateTime secondTime = second.Timestamp == null ? DateTime.MinValue : second.Timestamp.ToDateTime();
             return firstTime.CompareTo(secondTime);
+        }
+
+        // DIAG-0469: маскирование счёта в диагностических строках (ветка diag, в PR не попадает)
+        private static string MaskDiagAccount(string accountId)
+        {
+            if (string.IsNullOrEmpty(accountId))
+            {
+                return "(empty)";
+            }
+
+            if (accountId.Length <= 3)
+            {
+                return "***";
+            }
+
+            return accountId.Substring(0, 2) + "***" + accountId.Substring(accountId.Length - 1);
+        }
+
+        private static string MaskDiagText(string text, string accountId)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                return "(null)";
+            }
+
+            if (string.IsNullOrEmpty(accountId) == false)
+            {
+                text = text.Replace(accountId, MaskDiagAccount(accountId));
+            }
+
+            return text.Replace("\r", " ").Replace("\n", " ");
         }
 
         public event Action ForceCheckOrdersAfterReconnectEvent;
