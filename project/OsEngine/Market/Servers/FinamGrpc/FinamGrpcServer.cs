@@ -200,6 +200,9 @@ namespace OsEngine.Market.Servers.FinamGrpc
                         // квоты Finam привязаны к токену: несколько инстансов OsEngine на одном токене делят их между собой
                         SendLogMessage("Finam API quotas are per method (200 req/min) and shared by token. Multiple OsEngine instances on one token share the quota; use separate tokens if you hit 429 errors.", LogMessageType.System);
                     }
+
+                    // DIAG-0469: одноразовые read-only зонды границ окна истории сделок — пин минимальной даты и лимита спана API (диаг-ветка, не для PR)
+                    RunBoundaryProbes0469();
                 }
                 catch (Exception error)
                 {
@@ -473,6 +476,9 @@ namespace OsEngine.Market.Servers.FinamGrpc
         private bool _finalCleanupCompleted;
 
         private bool _quotaWarningShown;
+
+        // DIAG-0469: зонды границ выполняются один раз на процесс, чтобы реконнекты не повторяли серию запросов
+        private bool _diag0469ProbesDone;
 
         private readonly List<Thread> _workerThreads = new List<Thread>();
 
@@ -5643,6 +5649,70 @@ namespace OsEngine.Market.Servers.FinamGrpc
             }
 
             return text.Replace("\r", " ").Replace("\n", " ");
+        }
+
+        // DIAG-0469: серия зондов границ истории сделок через штатный клиент Trades. Ответ сервера (OK/INVALID_ARGUMENT)
+        // или локальный отказ при построении запроса — это измеряемый факт о дне истории и лимите спана API.
+        private void RunBoundaryProbes0469()
+        {
+            if (_diag0469ProbesDone)
+            {
+                return;
+            }
+
+            _diag0469ProbesDone = true;
+
+            if (_accountIds.Count == 0)
+            {
+                SendLogMessage("[DIAG-0469] PROBE skip: no accounts", LogMessageType.System);
+                return;
+            }
+
+            string accountId = _accountIds[0];
+            DateTime now = DateTime.Now;
+
+            RunBoundaryProbe0469(accountId, "P1_sub_floor_2020", new DateTime(2020, 1, 1), new DateTime(2020, 6, 1));
+            RunBoundaryProbe0469(accountId, "P2_epoch_1970", new DateTime(1970, 1, 1), now);
+            RunBoundaryProbe0469(accountId, "P2b_minvalue", DateTime.MinValue, now);
+            RunBoundaryProbe0469(accountId, "P3_span_from_2022_07_13", new DateTime(2022, 7, 13), now);
+            RunBoundaryProbe0469(accountId, "P4_control_base7d", now.AddDays(-7), now.AddMinutes(1));
+        }
+
+        private void RunBoundaryProbe0469(string accountId, string name, DateTime start, DateTime end)
+        {
+            try
+            {
+                WaitRateGate("AccountTrades");
+                DateTime utcStart = ToUtc(start);
+                DateTime utcEnd = ToUtc(end);
+                string window = "utc_start=" + utcStart.ToString("yyyy-MM-dd HH:mm:ss.fff") + " utc_end=" + utcEnd.ToString("yyyy-MM-dd HH:mm:ss.fff")
+                    + " span_days=" + (end - start).TotalDays.ToString("0.#");
+                SendLogMessage("[DIAG-0469] PROBE " + name + " req account=" + MaskDiagAccount(accountId) + " " + window, LogMessageType.System);
+                TradesResponse response = _accountsClient.Trades(new TradesRequest
+                {
+                    AccountId = accountId,
+                    Limit = 100,
+                    Interval = new Interval
+                    {
+                        StartTime = Timestamp.FromDateTime(utcStart),
+                        EndTime = Timestamp.FromDateTime(utcEnd)
+                    }
+                }, CreateMetadata(), DateTime.UtcNow.AddSeconds(30));
+                int count = response == null ? -1 : response.Trades.Count;
+                SendLogMessage("[DIAG-0469] PROBE " + name + " result=OK count=" + count + " " + window, LogMessageType.System);
+            }
+            catch (RpcException error)
+            {
+                // DIAG-0469: отказ сервера — измеренный факт, не авария: InvalidArgument здесь и есть искомое дно истории
+                SendLogMessage("[DIAG-0469] PROBE " + name + " result=RPC status=" + error.StatusCode + " detail=" + MaskDiagText(error.Status.Detail, accountId)
+                    + " trailers=" + MaskDiagText(error.Trailers.ToString(), accountId), LogMessageType.System);
+            }
+            catch (Exception error)
+            {
+                // DIAG-0469: локальный отказ (напр.OutOfRange при MinValue-границе) — факт о переполнении на сборке запроса
+                SendLogMessage("[DIAG-0469] PROBE " + name + " result=EXC type=" + error.GetType().Name
+                    + " message=" + MaskDiagText(error.Message, accountId), LogMessageType.System);
+            }
         }
 
         public event Action ForceCheckOrdersAfterReconnectEvent;
