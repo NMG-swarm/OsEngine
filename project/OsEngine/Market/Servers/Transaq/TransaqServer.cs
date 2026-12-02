@@ -698,6 +698,16 @@ namespace OsEngine.Market.Servers.Transaq
 
         private void UpdateSecurity(SecurityInfoUpd secs)
         {
+            // diag: эхо ГО от брокера по кандидатам TEST-PLAN BUG-0251-diag-03 (FORTS NG/Si/SP), в PR не попадает
+            if (secs.Secid != null && (secs.Secid.StartsWith("NG", StringComparison.Ordinal)
+                || secs.Secid.StartsWith("Si", StringComparison.Ordinal)
+                || secs.Secid.StartsWith("SP", StringComparison.Ordinal)))
+            {
+                SendLogMessage("[DIAG-0251] ГО " + secs.Secid
+                    + ": bgo_c=" + secs.Bgo_c + ", bgo_buy=" + secs.Bgo_buy + ", buy_deposit=" + secs.Buy_deposit,
+                    LogMessageType.System);
+            }
+
             bool isInArray = false;
 
             for (int i = 0; i < _secsSpecification.Count; i++)
@@ -1366,6 +1376,11 @@ namespace OsEngine.Market.Servers.Transaq
                 if (needPortfolio != null)
                 {
                     InitPortfolio(needPortfolio, clientLimits);
+
+                    // diag: свободные средства по эху лимитов для ГО-гейта STEP1, в PR не попадает
+                    SendLogMessage("[DIAG-0251] ГО limits " + clientLimits.Client
+                        + ": MoneyFree=" + clientLimits.MoneyFree + ", MoneyReserve=" + clientLimits.MoneyReserve
+                        + ", MoneyCurrent=" + clientLimits.MoneyCurrent, LogMessageType.System);
                 }
 
                 PortfolioEvent?.Invoke(_portfolios);
@@ -2517,8 +2532,19 @@ namespace OsEngine.Market.Servers.Transaq
                 cmd += "<moveflag>" + 0 + "</moveflag>";
                 cmd += "</command>";
 
+                // diag: BUG-0251-03 полная точка приёма/отправки moveorder, в PR не попадает
+                string diagOrdernoSource = order.NumberMarket != null && order.NumberMarket.Length > 0 && order.NumberMarket != "0"
+                    ? "market" : "map";
+                SendLogMessage("[DIAG-0251] moveorder req. NumberUser " + order.NumberUser
+                    + ", orderno " + orderno + ", orderno_source=" + diagOrdernoSource
+                    + ", XML: " + cmd, LogMessageType.System);
+
                 // sending command / отправка команды
                 string res = ConnectorSendCommand(cmd);
+
+                // diag: ответ брокера на moveorder целиком
+                SendLogMessage("[DIAG-0251] moveorder res. NumberUser " + order.NumberUser
+                    + ", XML: " + (res == null ? "<null>" : res), LogMessageType.System);
 
                 if (res == null)
                 {
