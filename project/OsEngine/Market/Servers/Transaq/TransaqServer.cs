@@ -2349,6 +2349,45 @@ namespace OsEngine.Market.Servers.Transaq
             return false;
         }
 
+        // bug-0251: moveorder (п.3.25 TXmlConnector 6.47) идентифицирует заменяемую заявку
+        // биржевым orderno, а не серверным transactionid. Фолбэк: карта tid -> запись _activeOrders
+        private bool TryGetOrderno(Order order, out string orderno)
+        {
+            // активная на Бирже заявка имеет orderno != "0" (п.3.8/4.10); до регистрации — null/"0"
+            if (string.IsNullOrEmpty(order.NumberMarket) == false
+                && order.NumberMarket != "0")
+            {
+                orderno = order.NumberMarket;
+                return true;
+            }
+
+            int transactionId = 0;
+
+            lock (_orderKeysLocker)
+            {
+                _keyToTid.TryGetValue(order.NumberUser, out transactionId);
+            }
+
+            if (transactionId != 0)
+            {
+                // W2: к _activeOrders без лока, как в остальных потоках коннектора; гонку с Add/Remove
+                // ловит catch ChangeOrderPrice -> резолв-мит даёт W1 Fail, без искажений
+                for (int i = 0; i < _activeOrders.Count; i++)
+                {
+                    if (_activeOrders[i].Transactionid == transactionId
+                        && string.IsNullOrEmpty(_activeOrders[i].NumberMarket) == false
+                        && _activeOrders[i].NumberMarket != "0")
+                    {
+                        orderno = _activeOrders[i].NumberMarket;
+                        return true;
+                    }
+                }
+            }
+
+            orderno = null;
+            return false;
+        }
+
         private int ResolveLocalNumberUser(TransaqEntity.Order order)
         {
             if (string.IsNullOrEmpty(order.Brokerref) == false
@@ -2427,14 +2466,25 @@ namespace OsEngine.Market.Servers.Transaq
 
                 _rateGateChangePriceOrder.WaitToProceed();
 
-                if (TryGetTransactionId(order, out int transactionId) == false)
+                // bug-0251: в moveorder идёт БИРЖЕВОЙ orderno (п.3.25); серверный transactionid
+                // сервер среди биржевых идентификаторов не находит -> {32} TransactionID
+                if (TryGetOrderno(order, out string orderno) == false)
                 {
-                    SendLogMessage("ChangeOrderPrice. Transactionid not found. NumberUser: " + order.NumberUser + ", NumberMarket: " + order.NumberMarket, LogMessageType.Error);
+                    // W1: резолв-мит по образцу !result.Success — Error + State=Fail + событие,
+                    // чтобы заявка не оставалась «висящей активной» при невосстановленном номере
+                    order.State = OrderStateType.Fail;
+                    SendLogMessage("ChangeOrderPrice. Orderno not found. NumberUser: " + order.NumberUser + ", NumberMarket: " + order.NumberMarket, LogMessageType.Error);
+
+                    MyOrderEvent?.Invoke(order);
+
+                    order.TimeCallBack = ServerTime;
+
                     return;
                 }
 
                 string cmd = "<command id=\"moveorder\">";
-                cmd += "<transactionid>" + transactionId + "</transactionid>";
+                // строкой как есть, биржевой :integer64 не кастуем
+                cmd += "<transactionid>" + orderno + "</transactionid>";
                 cmd += "<price>" + newPrice.ToString().Replace(',', '.') + "</price>";
                 cmd += "<moveflag>" + 0 + "</moveflag>";
                 cmd += "</command>";
@@ -2459,6 +2509,10 @@ namespace OsEngine.Market.Servers.Transaq
                 }
                 else
                 {
+                    // серверный tid нужен только для re-key 0058 и починки записей _activeOrders;
+                    // wire его больше не использует, промах здесь не фатален
+                    TryGetTransactionId(order, out int transactionId);
+
                     SendLogMessage("ChangeOrderPrice accepted. NumberUser " + order.NumberUser
                         + ", new Transactionid " + result.TransactionId
                         + ", OrderKey relocated " + (result.TransactionId != 0 && result.TransactionId != transactionId),
