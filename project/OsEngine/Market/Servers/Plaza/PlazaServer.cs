@@ -375,7 +375,10 @@ namespace OsEngine.Market.Servers.Plaza
 
         public event Action DisconnectEvent;
 
-        public event Action ForceCheckOrdersAfterReconnectEvent { add { } remove { } }
+        // BUG-0667: was a no-op stub { add { } remove { } } that swallowed the AServer
+        // subscription, so the "reconnected - re-check orders" signal never reached
+        // AServerOrdersHub. Field-like event, same form as TInvestServer / BcsServer.
+        public event Action ForceCheckOrdersAfterReconnectEvent;
 
         public bool IsCompletelyDeleted { get; set; }
 
@@ -1097,6 +1100,11 @@ namespace OsEngine.Market.Servers.Plaza
         /// </summary>
         private bool _listenerOrderAndMyDealNeedToReconnect;
 
+        // BUG-0667: set ONLY in the reconnect branch of CheckListnerMyTrades (the order-bearing
+        // listener is down there); consumed once below when the recreated listener is observed
+        // State.Active. Fires the hub re-check exactly once per reconnect episode.
+        private bool _forceCheckAfterReconnectArmed;
+
         /// <summary>
 		/// thread state of my trades and my orders listener
         /// состояние потока листнера моих сделок и моих ордеров
@@ -1122,6 +1130,11 @@ namespace OsEngine.Market.Servers.Plaza
                 if (_listenerOrderAndMyDealNeedToReconnect || _listenerOrderAndMyDeal.State == State.Error)
                 {
                     _listenerOrderAndMyDealNeedToReconnect = false;
+
+                    // Arm here and only here: orders and my-trades arrive solely through this
+                    // listener (ClientMessage_OrderAndMyDeal), so an actual resubscribe of it
+                    // is the only true "orders channel recovered" moment for Plaza.
+                    _forceCheckAfterReconnectArmed = true;
 
                     try
                     {
@@ -1156,6 +1169,18 @@ namespace OsEngine.Market.Servers.Plaza
 
                         _listenerOrderAndMyDeal.Open("mode=snapshot+online;" + "replstate=" + _listenerOrderAndMyDealReplState);
                     }
+                }
+
+                if (_forceCheckAfterReconnectArmed && _listenerOrderAndMyDeal.State == State.Active)
+                {
+                    // Exactly one invoke per reconnect episode, from the supervisor thread
+                    // (1s cycle), never from the CGate callback ClientMessage_OrderAndMyDeal.
+                    // No level-invoke on repeated Active ticks: that would re-arm
+                    // AServerOrdersHub._lastDisconnectTime and re-check every 15s forever.
+                    // If State passes Active -> Error between ticks, the invoke is deferred to
+                    // the next observed Active (the branch re-arms) - acceptable by design.
+                    _forceCheckAfterReconnectArmed = false;
+                    ForceCheckOrdersAfterReconnectEvent?.Invoke();
                 }
             }
             catch
