@@ -10,6 +10,7 @@ using OsEngine.Market.Servers.BybitData.Entity;
 using OsEngine.Market.Servers.Entity;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Net;
@@ -117,6 +118,7 @@ namespace OsEngine.Market.Servers.BybitData
 
             // BUG-0733: bounded probe. Was an unguarded .Result: a transport throw escaped Connect
             // and broke the reconnect cycle of the host.
+            Stopwatch swProbe = Stopwatch.StartNew();
             try
             {
                 using CancellationTokenSource cts = new CancellationTokenSource(HttpHeadTimeout);
@@ -124,19 +126,20 @@ namespace OsEngine.Market.Servers.BybitData
 
                 if (response.StatusCode == HttpStatusCode.OK)
                 {
+                    SendLogMessage($"DIAG-0730 connect_probe elapsed_ms={swProbe.ElapsedMilliseconds} status=OK", LogMessageType.System);
 
                     ServerStatus = ServerConnectStatus.Connect;
                     ConnectEvent?.Invoke();
                 }
                 else
                 {
-                    SendLogMessage($"Connect server error: {response.StatusCode}", LogMessageType.Error);
+                    SendLogMessage($"Connect server error: {response.StatusCode} DIAG-0730 connect_probe elapsed_ms={swProbe.ElapsedMilliseconds}", LogMessageType.Error);
                 }
             }
             catch (Exception ex)
             {
                 // No ConnectEvent emulation on failure: state stays Disconnect, host reconnects.
-                SendLogMessage("Connect server error: " + ex.Message, LogMessageType.Error);
+                SendLogMessage("Connect server error: " + ex.Message + $" DIAG-0730 connect_probe elapsed_ms={swProbe.ElapsedMilliseconds}", LogMessageType.Error);
             }
         }
 
@@ -816,6 +819,9 @@ namespace OsEngine.Market.Servers.BybitData
 
         private string DownloadGZipArchive(string path, string runDir)
         {
+            // DIAG-0730 (diag branch only, not for PR): duration oracle for H-A/H-B split
+            Stopwatch swDl = Stopwatch.StartNew();
+
             try
             {
                 string tempGzipPath = runDir + Path.GetRandomFileName();
@@ -840,11 +846,13 @@ namespace OsEngine.Market.Servers.BybitData
                     }
                 }
 
+                SendLogMessage($"DIAG-0730 download elapsed_ms={swDl.ElapsedMilliseconds} bytes={new FileInfo(tempGzipPath).Length} file={Path.GetFileName(path)}", LogMessageType.System);
+
                 return tempGzipPath;
             }
             catch (Exception ex)
             {
-                SendLogMessage($"Couldn't upload zip archive. File: {Path.GetFileName(path)}\n" + ex, LogMessageType.Error);
+                SendLogMessage($"Couldn't upload zip archive. File: {Path.GetFileName(path)} DIAG-0730 download elapsed_ms={swDl.ElapsedMilliseconds}\n" + ex, LogMessageType.Error);
                 return null;
             }
         }
@@ -917,14 +925,16 @@ namespace OsEngine.Market.Servers.BybitData
             // BUG-0733: bounded listing fetch. Throw propagates to GetTickDataToSecurity (catch logs,
             // finally purges runDir); the day-skip path of the caller stays as is, one attempt per listing.
             string html;
+            Stopwatch swListing = Stopwatch.StartNew();
             try
             {
                 using CancellationTokenSource cts = new CancellationTokenSource(HttpHeadTimeout);
                 html = _httpClient.GetStringAsync(url, cts.Token).GetAwaiter().GetResult();
+                SendLogMessage($"DIAG-0730 listing elapsed_ms={swListing.ElapsedMilliseconds} url={url}", LogMessageType.System);
             }
             catch (Exception ex)
             {
-                SendLogMessage($"directory listing failed/timed out: {url} {ex.Message}", LogMessageType.Error);
+                SendLogMessage($"directory listing failed/timed out: {url} {ex.Message} DIAG-0730 listing elapsed_ms={swListing.ElapsedMilliseconds}", LogMessageType.Error);
                 throw;
             }
 
@@ -1097,6 +1107,7 @@ namespace OsEngine.Market.Servers.BybitData
         private HttpResponseMessage CreatePublicQuery(Dictionary<string, object> parameters, HttpMethod httpMethod, string uri)
         {
             bool gatePassed;
+            Stopwatch swGate = Stopwatch.StartNew();
 
             lock (_httpClientLocker)
             {
@@ -1105,11 +1116,13 @@ namespace OsEngine.Market.Servers.BybitData
                 gatePassed = _rateGate.WaitToProceed(GateTimeout);
             }
 
+            long gateMs = swGate.ElapsedMilliseconds;
+
             if (!gatePassed)
             {
                 // Single refusal upward, NO retry loop (TZ v2 A6): a gate timeout is not a rate-limit echo,
                 // hammering the exchange would only amplify 10006.
-                SendLogMessage($"CreatePublicQuery: rate gate timeout {(int)GateTimeout.TotalMilliseconds}ms, request dropped. {uri}", LogMessageType.Error);
+                SendLogMessage($"CreatePublicQuery: rate gate timeout {(int)GateTimeout.TotalMilliseconds}ms, dropped after {gateMs}ms. DIAG-0730 gate_ms={gateMs} uri={uri}", LogMessageType.Error);
                 return null;
             }
 
@@ -1122,6 +1135,8 @@ namespace OsEngine.Market.Servers.BybitData
                 using CancellationTokenSource cts = new CancellationTokenSource(HttpHeadTimeout);
                 HttpResponseMessage response = _httpClient?.SendAsync(request, cts.Token).GetAwaiter().GetResult();
 
+                SendLogMessage($"DIAG-0730 req elapsed_ms={swGate.ElapsedMilliseconds} gate_ms={gateMs} uri={uri}", LogMessageType.System);
+
                 if (response == null)
                 {
                     return null;
@@ -1131,7 +1146,7 @@ namespace OsEngine.Market.Servers.BybitData
             }
             catch (Exception ex)
             {
-                SendLogMessage(ex.Message, LogMessageType.Error);
+                SendLogMessage(ex.Message + $" DIAG-0730 req elapsed_ms={swGate.ElapsedMilliseconds} gate_ms={gateMs} uri={uri}", LogMessageType.Error);
                 return null;
             }
         }
