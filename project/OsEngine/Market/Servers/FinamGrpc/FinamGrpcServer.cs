@@ -2738,6 +2738,11 @@ namespace OsEngine.Market.Servers.FinamGrpc
 
                             SubscribeQuoteRequest quoteRequest = new SubscribeQuoteRequest();
                             quoteRequest.Symbols.AddRange(quoteSymbols);
+
+                            // DIAG-0470: что отправляем в подписку котировок (размер списка против серверного капа)
+                            SendLogMessage("[DIAG-0470] quote-subscribe count=" + quoteSymbols.Count
+                                + " symbols=" + string.Join(";", quoteSymbols.GetRange(0, Math.Min(quoteSymbols.Count, 30))) + (quoteSymbols.Count > 30 ? ";…" : ""), LogMessageType.System);
+
                             lease.Call = _marketDataClient.SubscribeQuote(quoteRequest, CreateMetadata(), null, lease.Cancellation.Token);
                         }
 
@@ -2790,6 +2795,14 @@ namespace OsEngine.Market.Servers.FinamGrpc
             }
             catch (Exception error)
             {
+                // DIAG-0470: классификация провала ОТКРЫТИЯ котировочного стрима (в баге InvalidArgument не классифицируется)
+                if (kind == FinamStreamKind.Quote)
+                {
+                    RpcException rpcDiag = error as RpcException;
+                    SendLogMessage("[DIAG-0470] quote-open FAIL status=" + (rpcDiag == null ? error.GetType().Name : rpcDiag.StatusCode.ToString())
+                        + " detail=" + (rpcDiag == null ? error.Message : rpcDiag.Status.Detail + " trailers=" + rpcDiag.Trailers), LogMessageType.System);
+                }
+
                 SendLogMessage(error.ToString(), LogMessageType.Error);
 
                 lock (_streamLocker)
@@ -3604,6 +3617,8 @@ namespace OsEngine.Market.Servers.FinamGrpc
                 if (symbols.Count > 0 && StartStream(FinamStreamKind.Quote, QuoteStreamKey, null, null) == false)
                 {
                     // не удалось открыть — пробуем ещё раз с паузой, не роняя сервер
+                    SendLogMessage("[DIAG-0470] quote-sync rearm 15s symbols=" + symbols.Count + " sig_len=" + signature.Length, LogMessageType.System); // DIAG-0470
+
                     lock (_streamLocker)
                     {
                         _quoteActiveSignature = null;
@@ -3639,6 +3654,8 @@ namespace OsEngine.Market.Servers.FinamGrpc
 
         private async Task ReadQuoteStreamAsync(FinamStreamLease lease, AsyncServerStreamingCall<SubscribeQuoteResponse> call)
         {
+            bool diagFirstMessage = true; // DIAG-0470
+
             try
             {
                 while (await call.ResponseStream.MoveNext(lease.Cancellation.Token).ConfigureAwait(false))
@@ -3656,6 +3673,13 @@ namespace OsEngine.Market.Servers.FinamGrpc
 
                         lease.LastMessageUtc = DateTime.UtcNow;
                         SubscribeQuoteResponse response = call.ResponseStream.Current;
+
+                        // DIAG-0470: точка приёма стрима жив — первое сообщение на читателя
+                        if (diagFirstMessage)
+                        {
+                            diagFirstMessage = false;
+                            SendLogMessage("[DIAG-0470] quote-first-msg quotes=" + response.Quote.Count + " in-stream-error=" + (response.Error != null), LogMessageType.System);
+                        }
 
                         // ошибки приходят внутри потока, без обрыва RPC — логируем один раз на текст
                         if (response.Error != null)
@@ -3700,6 +3724,7 @@ namespace OsEngine.Market.Servers.FinamGrpc
             }
             catch (RpcException error) when (lease.Cancellation.IsCancellationRequested == false && IsFatalStreamError(error.StatusCode))
             {
+                SendLogMessage("[DIAG-0470] quote-stream FATAL status=" + error.StatusCode + " detail=" + error.Status.Detail + " msg=" + error.Message, LogMessageType.System); // DIAG-0470
                 SurrenderPublicStream(lease, error.StatusCode + ": " + error.Message);
             }
             catch (Exception error)
