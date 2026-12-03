@@ -34,8 +34,14 @@ Root cause:Spot-реализация истории не знает ни про 
    - TEST_REQUEST-блок по форме CONNECTORS (sync_id, BUG-0849, bug-0849, run_type, test_id, build_path, commit, test_plan, pass_fail, live_trade по контекстам/БД Смотрителя).
 8. Мера/приоритет: минимальный полный дифф, один файл, ~25 строк; приоритет низкий (условный триггер), как 0845.
 
+## Покрытие
+Pre-code пин-харнес Artifacts/Tests/bug-0849/SpotWindowPins (порт BingXChunkPins на Spot, ТЗ п.6). RED на дефектной базе доказан: run-fbase-29a6aa4e-{1,2,3}.log (read-only+.sha256, три sha идентичны) VERDICT FBASE_RED_PROVEN, RED={U-S1,U-S3,U-S4,U-S5,U-S7A,U-S7B} — внеоконные свечи доставляются (1/2/36/72), Warning нет; стражи U-S2/U-S6/U-S6b/U-S6c/U-S8/U-S9 PASS. Fixed-верификация (verification only, фильтр-зеркало 685117a незакоммичен в worktree OsEngine-fix-0849, после прогона откат): mut/run-FIXED-G.log FIXED_GREEN, все 12 пинов PASS, U-S7B result=70 reqs=3 Warning «dropped 2». Мутации: M-GT={U-S5,U-S9}, M-LT={U-S6,U-S6c}, M-BOTH=объединение (mut/run-M-*-G.log). Гейты: source-sha.txt (blob 29a6aa4+шов), --sha= движка: fbase B12F8336...798382, fixed E348FB5C...3518D7.
+Не покрыто headless: L1/L2 живой контур через Мастера Коннекторов (diag-ветка, TEST_REQUEST после плана кода); частотность quirks на Spot (Разбор). Юнит-харнес в PR не попадает
+
 ## Синергия
 - origin: 62d43c0c7887d0ad9693f2837f2490b013182a67 «Коннектор BingXSpot» (Egor, 02.02.2024, создание коннектора); https://github.com/AlexWan/OsEngine/commit/62d43c0c7887d0ad9693f2837f2490b013182a67. Проверено fetch --depth=1 (клон shallow, коммит не был локален; stale shallow.lock удалён).
 - Доказательства: @62d43c0 :394 code=="0" без сентинела; :521-535 только верхний фильтр; git diff 62d43c0..HEAD по файлу — klines-семантика не менялась; контраст: master BingXServerFutures :773-781 сентинел активен (только Futures).
 - Связан с: bug-0845 (К1, Futures; донор геометрии фильтра 685117a, рождение из bug-0812/ef3e44b), bug-0813 (контракт null/[]), bug-0811 (quirks-трассы). Отдельный PR.
 - Документация: docs-v3 Spot kline (параметры/порядок полей/пример descending) — выдержка в «Разбор».
+- Харнес: Artifacts/Tests/bug-0849/ (README, SpotWindowPins, mp/harness-f-pins-0849.ps1, mp/mutate-0849.ps1); worktree базы App/OsEngine-fix-0849 detached @29a6aa4; дроверы и логи — в «Покрытие».
+- Веха ТЗ backup-push: fork milestone/bug-0849-tz = a554b959eb446cba9d03bba92e09eafae1703154 (карточка+review-20261203-013, ls-remote верка, PR не открывался)
