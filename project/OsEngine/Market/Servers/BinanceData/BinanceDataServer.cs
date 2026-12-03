@@ -401,7 +401,15 @@ namespace OsEngine.Market.Servers.BinanceData
 
                 string prefix = "data/" + secGroup + "daily/klines/" + security.Name + "/" + needTf + "/";
 
+                // diag: b0841 вход свечи + сырой запрос (до clamp)
+                DateTime diagReqStart = startTime;
+                DateTime diagReqEnd = endTime;
+                SendLogMessage($"[DIAG|b0841] ENTRY candles sec={security.Name} class={security.NameClass} tf={needTf} secGroup={secGroup} startTime={DiagDt(startTime)} endTime={DiagDt(endTime)} actualTime={DiagDt(actualTime)}", LogMessageType.System);
+
                 Tuple<DateTime, DateTime> period = FindDataPeriod(prefix);
+
+                // diag: b0841 период с сервера + страницы листинга
+                SendLogMessage($"[DIAG|b0841] PERIOD candles Item1={(period == null ? "null" : DiagDt(period.Item1))} Item2={(period == null ? "null" : DiagDt(period.Item2))} list_pages={_diagS3Pages} prefix={prefix}", LogMessageType.System);
 
                 if (period != null && (period.Item1 != DateTime.MinValue || period.Item2 != DateTime.MinValue))
                 {
@@ -409,6 +417,8 @@ namespace OsEngine.Market.Servers.BinanceData
 
                     if (startTime < period.Item1)
                     {
+                        // diag: b0841 факт clamp старта до/после
+                        SendLogMessage($"[DIAG|b0841] CLAMP candles startTime {DiagDt(startTime)} -> {DiagDt(period.Item1)}", LogMessageType.System);
                         startTime = period.Item1;
 
                         aboutDataMsg = $"The data on the {security.Name} starts from {period.Item1.ToShortDateString()} \n";
@@ -416,6 +426,8 @@ namespace OsEngine.Market.Servers.BinanceData
 
                     if (endTime > period.Item2)
                     {
+                        // diag: b0841 факт clamp конца до/после (Item2 = 00:00 последних суток листинга)
+                        SendLogMessage($"[DIAG|b0841] CLAMP candles endTime {DiagDt(endTime)} -> {DiagDt(period.Item2)}", LogMessageType.System);
                         endTime = period.Item2;
 
                         aboutDataMsg += $"The data on the {security.Name} ends on {period.Item2.ToShortDateString()}";
@@ -434,8 +446,14 @@ namespace OsEngine.Market.Servers.BinanceData
                 Tuple<List<string>, List<string>> timeRanges = SplitTimeRangeIntoMonthsAndDays(startTime, endTime); // item1 - Full months, item2 - Remaining days
 
                 if (timeRanges == null)
+                {
+                    // diag: b0841 split вернул null (startTime >= endTime)
+                    SendLogMessage($"[DIAG|b0841] SPLIT candles result=null startTime={DiagDt(startTime)} endTime={DiagDt(endTime)}", LogMessageType.System);
                     return null;
+                }
 
+                // diag: b0841 полные списки месяцев и дней после split
+                SendLogMessage($"[DIAG|b0841] SPLIT candles months=[{string.Join(",", timeRanges.Item1)}] remainingDays=[{string.Join(",", timeRanges.Item2)}]", LogMessageType.System);
 
                 if (timeRanges.Item1.Count > 0)
                 {
@@ -451,10 +469,16 @@ namespace OsEngine.Market.Servers.BinanceData
                         {
                             string csvFilePath = GetSCVFileFromArchive(zipArchivePath);
 
-                            candles.AddRange(ParseCsvFileToCandles(csvFilePath));
+                            List<Candle> monthCandles = ParseCsvFileToCandles(csvFilePath);
+                            candles.AddRange(monthCandles);
+
+                            // diag: b0841 принято за месяц
+                            SendLogMessage($"[DIAG|b0841] ARCHIVE candles monthly {timeRanges.Item1[i]} records={monthCandles.Count}", LogMessageType.System);
                         }
                         else
                         {
+                            // diag: b0841 архив месяца не скачан — день/месяц пропущен
+                            SendLogMessage($"[DIAG|b0841] ARCHIVE candles monthly {timeRanges.Item1[i]} DOWNLOAD-FAILED skipped", LogMessageType.Error);
                             continue;
                         }
                     }
@@ -474,16 +498,29 @@ namespace OsEngine.Market.Servers.BinanceData
                         {
                             string csvFilePath = GetSCVFileFromArchive(zipArchivePath);
 
-                            candles.AddRange(ParseCsvFileToCandles(csvFilePath));
+                            List<Candle> dayCandles = ParseCsvFileToCandles(csvFilePath);
+                            candles.AddRange(dayCandles);
+
+                            // diag: b0841 принято за день
+                            SendLogMessage($"[DIAG|b0841] ARCHIVE candles daily {timeRanges.Item2[i]} records={dayCandles.Count}", LogMessageType.System);
                         }
                         else
                         {
+                            // diag: b0841 архив дня не скачан — день пропущен
+                            SendLogMessage($"[DIAG|b0841] ARCHIVE candles daily {timeRanges.Item2[i]} DOWNLOAD-FAILED skipped", LogMessageType.Error);
                             continue;
                         }
                     }
                 }
 
                 candles.Sort(CompareCandlesByTimeStart);
+
+                // diag: b0841 выход: количество, границы, потерянные даты запроса
+                {
+                    List<DateTime> haveDates = new List<DateTime>();
+                    for (int i = 0; i < candles.Count; i++) haveDates.Add(candles[i].TimeStart);
+                    SendLogMessage($"[DIAG|b0841] EXIT candles count={candles.Count} first={(candles.Count > 0 ? DiagDt(candles[0].TimeStart) : "none")} last={(candles.Count > 0 ? DiagDt(candles[candles.Count - 1].TimeStart) : "none")} requested={DiagDt(diagReqStart)}..{DiagDt(diagReqEnd)} missing_days=[{DiagDays(diagReqStart, diagReqEnd, haveDates)}]", LogMessageType.System);
+                }
 
                 return candles;
 
@@ -580,7 +617,15 @@ namespace OsEngine.Market.Servers.BinanceData
 
                 string prefix = "data/" + secGroup + "daily/aggTrades/" + security.Name + "/";
 
+                // diag: b0841 вход тики + сырой запрос (до clamp)
+                DateTime diagReqStart = startTime;
+                DateTime diagReqEnd = endTime;
+                SendLogMessage($"[DIAG|b0841] ENTRY trades sec={security.Name} class={security.NameClass} secGroup={secGroup} startTime={DiagDt(startTime)} endTime={DiagDt(endTime)} actualTime={DiagDt(actualTime)}", LogMessageType.System);
+
                 Tuple<DateTime, DateTime> period = FindDataPeriod(prefix);
+
+                // diag: b0841 период с сервера + страницы листинга
+                SendLogMessage($"[DIAG|b0841] PERIOD trades Item1={(period == null ? "null" : DiagDt(period.Item1))} Item2={(period == null ? "null" : DiagDt(period.Item2))} list_pages={_diagS3Pages} prefix={prefix}", LogMessageType.System);
 
                 if (period != null && (period.Item1 != DateTime.MinValue || period.Item2 != DateTime.MinValue))
                 {
@@ -588,6 +633,8 @@ namespace OsEngine.Market.Servers.BinanceData
 
                     if (startTime < period.Item1)
                     {
+                        // diag: b0841 факт clamp старта до/после
+                        SendLogMessage($"[DIAG|b0841] CLAMP trades startTime {DiagDt(startTime)} -> {DiagDt(period.Item1)}", LogMessageType.System);
                         startTime = period.Item1;
 
                         aboutDataMsg = $"The data on the {security.Name} starts from {period.Item1.ToShortDateString()} \n";
@@ -595,6 +642,8 @@ namespace OsEngine.Market.Servers.BinanceData
 
                     if (endTime > period.Item2)
                     {
+                        // diag: b0841 факт clamp конца до/после (Item2 = 00:00 последних суток листинга)
+                        SendLogMessage($"[DIAG|b0841] CLAMP trades endTime {DiagDt(endTime)} -> {DiagDt(period.Item2)}", LogMessageType.System);
                         endTime = period.Item2;
 
                         aboutDataMsg += $"The data on the {security.Name} ends on {period.Item2.ToShortDateString()}";
@@ -614,7 +663,14 @@ namespace OsEngine.Market.Servers.BinanceData
                 Tuple<List<string>, List<string>> timeRanges = SplitTimeRangeIntoMonthsAndDays(startTime, endTime); // item1 - Full months, item2 - Remaining days
 
                 if (timeRanges == null)
+                {
+                    // diag: b0841 split вернул null (startTime >= endTime)
+                    SendLogMessage($"[DIAG|b0841] SPLIT trades result=null startTime={DiagDt(startTime)} endTime={DiagDt(endTime)}", LogMessageType.System);
                     return null;
+                }
+
+                // diag: b0841 полные списки месяцев и дней после split
+                SendLogMessage($"[DIAG|b0841] SPLIT trades months=[{string.Join(",", timeRanges.Item1)}] remainingDays=[{string.Join(",", timeRanges.Item2)}]", LogMessageType.System);
 
                 if (timeRanges.Item1.Count > 0)
                 {
@@ -630,10 +686,16 @@ namespace OsEngine.Market.Servers.BinanceData
                         {
                             string csvFilePath = GetSCVFileFromArchive(zipArchivePath);
 
-                            trades.AddRange(ParseCsvFileToTrades(csvFilePath, security.Name));
+                            List<Trade> monthTrades = ParseCsvFileToTrades(csvFilePath, security.Name);
+                            trades.AddRange(monthTrades);
+
+                            // diag: b0841 принято за месяц
+                            SendLogMessage($"[DIAG|b0841] ARCHIVE trades monthly {timeRanges.Item1[i]} records={monthTrades.Count}", LogMessageType.System);
                         }
                         else
                         {
+                            // diag: b0841 архив месяца не скачан — месяц пропущен
+                            SendLogMessage($"[DIAG|b0841] ARCHIVE trades monthly {timeRanges.Item1[i]} DOWNLOAD-FAILED skipped", LogMessageType.Error);
                             continue;
                         }
                     }
@@ -653,16 +715,29 @@ namespace OsEngine.Market.Servers.BinanceData
                         {
                             string csvFilePath = GetSCVFileFromArchive(zipArchivePath);
 
-                            trades.AddRange(ParseCsvFileToTrades(csvFilePath, security.Name));
+                            List<Trade> dayTrades = ParseCsvFileToTrades(csvFilePath, security.Name);
+                            trades.AddRange(dayTrades);
+
+                            // diag: b0841 принято за день
+                            SendLogMessage($"[DIAG|b0841] ARCHIVE trades daily {timeRanges.Item2[i]} records={dayTrades.Count}", LogMessageType.System);
                         }
                         else
                         {
+                            // diag: b0841 архив дня не скачан — день пропущен
+                            SendLogMessage($"[DIAG|b0841] ARCHIVE trades daily {timeRanges.Item2[i]} DOWNLOAD-FAILED skipped", LogMessageType.Error);
                             continue;
                         }
                     }
                 }
 
                 trades.Sort(CompareTradesByTime);
+
+                // diag: b0841 выход: количество, границы, потерянные даты запроса
+                {
+                    List<DateTime> haveDates = new List<DateTime>();
+                    for (int i = 0; i < trades.Count; i++) haveDates.Add(trades[i].Time);
+                    SendLogMessage($"[DIAG|b0841] EXIT trades count={trades.Count} first={(trades.Count > 0 ? DiagDt(trades[0].Time) : "none")} last={(trades.Count > 0 ? DiagDt(trades[trades.Count - 1].Time) : "none")} requested={DiagDt(diagReqStart)}..{DiagDt(diagReqEnd)} missing_days=[{DiagDays(diagReqStart, diagReqEnd, haveDates)}]", LogMessageType.System);
+                }
 
                 return trades;
             }
@@ -789,6 +864,8 @@ namespace OsEngine.Market.Servers.BinanceData
             DateTime start = DateTime.MinValue;
             DateTime end = DateTime.MinValue;
 
+            _diagS3Pages = 0; // diag: b0841
+
             string baseS3Url = "https://s3-ap-northeast-1.amazonaws.com";
 
             string s3Url = $"/data.binance.vision?delimiter=/&prefix={prefix}";
@@ -801,6 +878,7 @@ namespace OsEngine.Market.Servers.BinanceData
             try
             {
 
+                _diagS3Pages++; // diag: b0841
                 response = GetStreamS3(baseS3Url, s3Url);
 
                 if (response == null)
@@ -828,6 +906,7 @@ namespace OsEngine.Market.Servers.BinanceData
 
                         string additionalListUrl = s3Url + "&marker=" + markerUrl;
 
+                        _diagS3Pages++; // diag: b0841
                         response = GetStreamS3(baseS3Url, additionalListUrl);
 
                         if (response == null)
@@ -985,6 +1064,27 @@ namespace OsEngine.Market.Servers.BinanceData
 
         private RateGate _rateGateData = new RateGate(1, TimeSpan.FromMilliseconds(100));
 
+        // diag: b0841 счётчик страниц S3-листинга на один FindDataPeriod
+        private int _diagS3Pages;
+
+        // diag: b0841 лог-хелперы, поведение не меняют
+        private static string DiagDt(DateTime d)
+        {
+            return d.ToString("yyyy-MM-dd HH:mm:ss.fff");
+        }
+
+        private static string DiagDays(DateTime from, DateTime to, List<DateTime> have)
+        {
+            HashSet<DateTime> haveSet = new HashSet<DateTime>(have);
+            List<string> missing = new List<string>();
+            for (DateTime d = from.Date; d.Date <= to.Date; d = d.AddDays(1))
+            {
+                if (!haveSet.Contains(d.Date))
+                    missing.Add(d.ToString("yyyy-MM-dd"));
+            }
+            return missing.Count == 0 ? "none" : string.Join(",", missing);
+        }
+
         private string GetStringRequest(string baseUrl, string url)
         {
             _rateGateData.WaitToProceed();
@@ -1035,6 +1135,9 @@ namespace OsEngine.Market.Servers.BinanceData
 
                 if (response.StatusCode == HttpStatusCode.OK && response.RawBytes != null && response.RawBytes.Length > 0)
                 {
+                    // diag: b0841 успех загрузки архива: URL, HTTP, байты
+                    SendLogMessage($"[DIAG|b0841] HTTP GET https://data.binance.vision{path} status={response.StatusCode} bytes={response.RawBytes.Length}", LogMessageType.System);
+
                     using (FileStream fileStream = new FileStream(tempZipPath, FileMode.Create, FileAccess.Write, FileShare.None))
                     {
                         fileStream.Write(response.RawBytes, 0, response.RawBytes.Length);
@@ -1042,6 +1145,8 @@ namespace OsEngine.Market.Servers.BinanceData
                 }
                 else
                 {
+                    // diag: b0841 отказ загрузки архива: URL, HTTP
+                    SendLogMessage($"[DIAG|b0841] HTTP GET https://data.binance.vision{path} status={response.StatusCode} bytes={(response.RawBytes == null ? -1 : response.RawBytes.Length)}", LogMessageType.System);
                     SendLogMessage($"Сouldn't upload zip archive\n. You probably need to enable VPN\n Http status: {response.StatusCode} - {response.ErrorMessage}", LogMessageType.Error);
                     return null;
                 }
