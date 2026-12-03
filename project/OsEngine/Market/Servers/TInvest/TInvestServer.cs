@@ -2435,6 +2435,14 @@ namespace OsEngine.Market.Servers.TInvest
         // расписания торгов разных бирж по дням
         private Dictionary<DateTime, TradingSchedulesResponse> _tradingSchedules = new Dictionary<DateTime, TradingSchedulesResponse>();
 
+        // diag layer on diag branch only: env switch and decision-line dedup state
+        private static readonly bool _diag254ForcePoll =
+            Environment.GetEnvironmentVariable("NMG_DIAG254_FORCE_POLL") == "1";
+
+        private string _diag254LastLine;
+        private DateTime _diag254LastLineUtc = DateTime.MinValue;
+        private DateTime _diag254LastFetchUtc = DateTime.MinValue;
+
         bool isTodayATradingDayForSecurity(Security security)
         {
             if (security == null || string.IsNullOrEmpty(security.Exchange))
@@ -2446,6 +2454,12 @@ namespace OsEngine.Market.Servers.TInvest
 
             DateTime mskNow = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, _mskTimeZone);
             DateTime mskDate = mskNow.Date;
+
+            if (_diag254ForcePoll && DateTime.UtcNow - _diag254LastFetchUtc >= TimeSpan.FromMinutes(1))
+            {
+                _tradingSchedules.Remove(mskDate);
+                _diag254LastFetchUtc = DateTime.UtcNow;
+            }
 
             if (_tradingSchedules.ContainsKey(mskDate))
             {
@@ -2479,7 +2493,10 @@ namespace OsEngine.Market.Servers.TInvest
             }
 
             if (thisDaySchedules == null)
+            {
+                Diag254GateLog(thisDaySchedules, security.Exchange, mskDate, null);
                 return true;
+            }
 
             // Dealer cut: the venue calendar decides, root only. Scheme prefixes would re-admit dealer schedules.
             TradingDay day = _filterOutDealerData
@@ -2487,10 +2504,82 @@ namespace OsEngine.Market.Servers.TInvest
                     scheduleName => scheduleName.Equals(exchangeToAskSchedule, StringComparison.OrdinalIgnoreCase))
                 : SelectObTradingDay(thisDaySchedules, security.Exchange, mskDate);
 
+            Diag254GateLog(thisDaySchedules, security.Exchange, mskDate, day);
+
             if (day != null)
                 return day.IsTradingDay;
 
             return true;
+        }
+
+        private void Diag254GateLog(TradingSchedulesResponse response, string rawExchange, DateTime mskDate, TradingDay day)
+        {
+            try
+            {
+                bool decision = day == null || day.IsTradingDay;
+                string line = "FIX254-GATE mode=" + (_filterOutDealerData ? "root" : "scheme")
+                    + " record=" + Diag254RecordName(response, rawExchange)
+                    + " date=" + mskDate.ToString("yyyy-MM-dd")
+                    + " flag=" + (day == null ? "-" : (day.IsTradingDay ? "true" : "false"))
+                    + " return=" + (decision ? "true" : "false")
+                    + " raw=" + rawExchange
+                    + " entries=" + (response == null ? 0 : response.Exchanges.Count);
+
+                if (line == _diag254LastLine)
+                    return;
+
+                if (_diag254LastLineUtc != DateTime.MinValue
+                    && DateTime.UtcNow - _diag254LastLineUtc < TimeSpan.FromMinutes(1))
+                {
+                    return;
+                }
+
+                _diag254LastLine = line;
+                _diag254LastLineUtc = DateTime.UtcNow;
+                SendLogMessage(line, LogMessageType.System);
+            }
+            catch (Exception error)
+            {
+                SendLogMessage("Diag254GateLog: " + error, LogMessageType.Error);
+            }
+        }
+
+        // record name re-derived by mirroring the active selector passes, for the decision line only
+        private string Diag254RecordName(TradingSchedulesResponse response, string rawExchange)
+        {
+            if (response == null || string.IsNullOrEmpty(rawExchange))
+                return "-";
+
+            string root = rawExchange.Split('_')[0];
+
+            if (_filterOutDealerData)
+            {
+                for (int i = 0; i < response.Exchanges.Count; i++)
+                {
+                    if (string.Equals(response.Exchanges[i].Exchange, root, StringComparison.OrdinalIgnoreCase))
+                        return response.Exchanges[i].Exchange;
+                }
+                return "-";
+            }
+
+            for (int pass = 0; pass < 3; pass++)
+            {
+                for (int i = 0; i < response.Exchanges.Count; i++)
+                {
+                    string name = response.Exchanges[i].Exchange;
+                    if (name == null)
+                        continue;
+
+                    if (pass == 0 && name.Equals(rawExchange, StringComparison.OrdinalIgnoreCase))
+                        return name;
+                    if (pass == 1 && name.Equals(root, StringComparison.OrdinalIgnoreCase))
+                        return name;
+                    if (pass == 2 && name.StartsWith(root + "_", StringComparison.OrdinalIgnoreCase))
+                        return name;
+                }
+            }
+
+            return "-";
         }
 
         private List<Candle> ConvertToOsEngineCandles(GetCandlesResponse response, Security security)
