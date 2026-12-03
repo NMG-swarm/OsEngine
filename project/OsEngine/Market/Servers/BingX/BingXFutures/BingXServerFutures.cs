@@ -878,7 +878,13 @@ namespace OsEngine.Market.Servers.BingX.BingXFutures
             string interval = GetInterval(timeFrameBuilder.TimeFrameTimeSpan);
 
             DateTime startTimeData = startTime;
-            DateTime partEndTime = GetPartEndTime(startTimeData, timeFrameBuilder, endTime);
+            // BUG-0813: the UtcNow bound is pinned once per iteration and the loop stops after a chunk
+            // that reached it. Advancing startTimeData to a previously captured UtcNow never catches up
+            // with a fresh DateTime.UtcNow, so with endTime in the future the loop would spin forever
+            // requesting sub-second windows
+            DateTime utcNowBound = DateTime.UtcNow;
+            DateTime partEndTime = GetPartEndTime(startTimeData, timeFrameBuilder, endTime, utcNowBound);
+            bool caughtUpWithNow = false;
 
             do
             {
@@ -930,10 +936,16 @@ namespace OsEngine.Market.Servers.BingX.BingXFutures
 
                 allCandles.AddRange(candles);
 
-                startTimeData = partEndTime;
-                partEndTime = GetPartEndTime(startTimeData, timeFrameBuilder, endTime);
+                caughtUpWithNow = partEndTime >= utcNowBound;
 
-                if (startTimeData >= endTime || startTimeData >= DateTime.UtcNow)
+                startTimeData = partEndTime;
+                utcNowBound = DateTime.UtcNow;
+                partEndTime = GetPartEndTime(startTimeData, timeFrameBuilder, endTime, utcNowBound);
+
+                // the window reached now or the requested endTime; further requests would only fetch
+                // the not-yet-formed tail (and with endTime in the future the loop clock outruns
+                // a UtcNow-based exit)
+                if (startTimeData >= endTime || caughtUpWithNow)
                 {
                     break;
                 }
@@ -943,7 +955,7 @@ namespace OsEngine.Market.Servers.BingX.BingXFutures
             return allCandles;
         }
 
-        private DateTime GetPartEndTime(DateTime startTimeData, TimeFrameBuilder timeFrameBuilder, DateTime endTime)
+        private DateTime GetPartEndTime(DateTime startTimeData, TimeFrameBuilder timeFrameBuilder, DateTime endTime, DateTime utcNow)
         {
             // A chunk must not widen the request past endTime or into the future:
             // on an out-of-range window the exchange answers in undocumented forms
@@ -955,9 +967,9 @@ namespace OsEngine.Market.Servers.BingX.BingXFutures
                 partEndTime = endTime;
             }
 
-            if (partEndTime > DateTime.UtcNow)
+            if (partEndTime > utcNow)
             {
-                partEndTime = DateTime.UtcNow;
+                partEndTime = utcNow;
             }
 
             return partEndTime;
