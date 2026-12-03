@@ -527,6 +527,9 @@ namespace OsEngine.Market.Servers.BinGxSpot
                     if (response.code == "0")
                     {
                         SendLogMessage($"RequestCandleHistory accepted code {response.code}, klines {response.data?.Count ?? 0}", LogMessageType.System);
+                        int diagCount = response.data == null ? 0 : response.data.Count;
+                        string diagHeads = diagCount > 0 ? $" firstOpenTime={response.data[0][0]} lastOpenTime={response.data[diagCount - 1][0]}" : "";
+                        SendLogMessage($"DIAG|b0849 kline raw: code={response.code} dataCount={diagCount}{diagHeads} content={responseMessage.Content}", LogMessageType.System);
                         return ConvertCandles(response.data);
                     }
                     else
