@@ -75,8 +75,17 @@ namespace OsEngine.Market.Servers.Woo
         {
             _disposed = false;
 
+            string previousApiKey = _apiKey;
+
             _apiKey = ((ServerParameterString)ServerParameters[0]).Value;
             _secretKey = ((ServerParameterPassword)ServerParameters[1]).Value;
+
+            if (!string.IsNullOrEmpty(previousApiKey) && previousApiKey != _apiKey)
+            {
+                // another account keeps its own position mode on the exchange
+                _lastSentPositionMode = null;
+            }
+
             HedgeMode = ((ServerParameterBool)ServerParameters[2]).Value;
 
             if (string.IsNullOrEmpty(_apiKey)
@@ -223,7 +232,8 @@ namespace OsEngine.Market.Servers.Woo
                 }
                 _hedgeMode = value;
 
-                SetPositionMode();
+                // UI must not block behind the 60s position mode gate; the send runs detached
+                System.Threading.Tasks.Task.Run(() => SetPositionMode(true));
             }
         }
 
@@ -235,7 +245,22 @@ namespace OsEngine.Market.Servers.Woo
         // (AServer.PrimeThreadArea); тред гасится флагом до следующего Connect, а не убивается
         private volatile bool _disposed;
 
+        // documented limit is 5 requests per 60 seconds per user; 1 per 60s keeps a fivefold margin
+        private RateGate _rateGatePositionMode = new RateGate(1, TimeSpan.FromSeconds(60));
+
+        // last mode confirmed by the exchange; null means unconfirmed and forces a re-send
+        private string _lastSentPositionMode = null;
+
+        private string _positionModeInFlight = null;
+
+        private readonly object _positionModeSendLocker = new object();
+
         public void SetPositionMode()
+        {
+            SetPositionMode(false);
+        }
+
+        private void SetPositionMode(bool detachedSend)
         {
             // bug-0634: после Dispose не должно остаться PUT positionMode, ждущий лок/REST-стек
             if (_disposed)
@@ -243,7 +268,27 @@ namespace OsEngine.Market.Servers.Woo
                 return;
             }
 
-            _rateGateSendOrder.WaitToProceed();
+            long tSend = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+            string targetMode = "ONE_WAY";
+
+            if (HedgeMode)
+            {
+                targetMode = "HEDGE_MODE";
+            }
+
+            SendLogMessage($"WPM enter t_send={tSend} tid={Thread.CurrentThread.ManagedThreadId} mode={targetMode} cache={_lastSentPositionMode ?? "none"} status={ServerStatus}", LogMessageType.System);
+
+            lock (_positionModeSendLocker)
+            {
+                if (_lastSentPositionMode == targetMode || _positionModeInFlight == targetMode)
+                {
+                    SendLogMessage($"WPM SKIP t_send={tSend} mode={targetMode} cache={_lastSentPositionMode ?? "none"}", LogMessageType.System);
+                    return;
+                }
+
+                _positionModeInFlight = targetMode;
+            }
 
             try
             {
@@ -252,57 +297,159 @@ namespace OsEngine.Market.Servers.Woo
                     return;
                 }
 
-                string requestPath = "/v3/futures/positionMode";
+                long gateStart = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-                string positionMode = "ONE_WAY";
-
-                if (HedgeMode)
+                if (detachedSend)
                 {
-                    positionMode = "HEDGE_MODE";
+                    // a manual toggle must materialize despite an empty window; the re-checks below guard the send
+                    _rateGatePositionMode.WaitToProceed(1000);
                 }
+                else
+                {
+                    _rateGatePositionMode.WaitToProceed();
+                }
+
+                long gateWaitMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - gateStart;
+
+                // the gate can hold the call for a minute; the pre-gate decision may be stale by now
+                if (_disposed || ServerStatus == ServerConnectStatus.Disconnect)
+                {
+                    return;
+                }
+
+                string positionMode;
+
+                lock (_positionModeSendLocker)
+                {
+                    positionMode = "ONE_WAY";
+
+                    if (HedgeMode)
+                    {
+                        positionMode = "HEDGE_MODE";
+                    }
+
+                    if (_lastSentPositionMode == positionMode)
+                    {
+                        SendLogMessage($"WPM SKIP t_send={tSend} mode={positionMode} cache={positionMode}", LogMessageType.System);
+                        return;
+                    }
+                }
+
+                string requestPath = "/v3/futures/positionMode";
 
                 Dictionary<string, string> jsonContent = new Dictionary<string, string>();
                 jsonContent.Add("positionMode", positionMode);
 
                 string requestBody = JsonConvert.SerializeObject(jsonContent);
+
+                SendLogMessage($"WPM SENT t_send={tSend} tid={Thread.CurrentThread.ManagedThreadId} path={requestPath} mode={positionMode} gate_wait_ms={gateWaitMs}", LogMessageType.System);
+
                 IRestResponse responseMessage = CreatePrivateQuery(requestPath, Method.PUT, requestBody);
+
+                string content = responseMessage.Content;
+
+                SendLogMessage($"WPM RESP t_send={tSend} http={(int)responseMessage.StatusCode} error_code={PositionModeErrorCode(content)} body_len={(content == null ? 0 : content.Length)}", LogMessageType.System);
 
                 if (responseMessage.StatusCode == System.Net.HttpStatusCode.OK)
                 {
-                    ResponseMessageRest<object> response = JsonConvert.DeserializeObject<ResponseMessageRest<object>>(responseMessage.Content);
+                    ResponseMessageRest<object> response = JsonConvert.DeserializeObject<ResponseMessageRest<object>>(content);
 
                     if (response.success == "true")
                     {
-                        // ignore
+                        ConfirmPositionMode(positionMode, tSend, false);
+                    }
+                    else if (IsPositionModeUnchanged(content))
+                    {
+                        ConfirmPositionMode(positionMode, tSend, true);
                     }
                     else
                     {
-                        if (responseMessage.Content.Contains("{\"success\":false,\"error_code\":111000,\"message\":\"Position mode remains unchanged as it is already set to your selection.\"}"))
-                        {
-                            //
-                        }
-                        else
-                        {
-                            SendLogMessage($"Position mode error. {responseMessage.Content}", LogMessageType.Error);
-                        }
+                        _lastSentPositionMode = null;
+                        SendLogMessage($"Position mode error. {content}", LogMessageType.Error);
+                        SendLogMessage($"WPM FAIL t_send={tSend} err=code_{PositionModeErrorCode(content)}", LogMessageType.System);
                     }
                 }
                 else
                 {
-                    if (responseMessage.Content.Contains("{\"success\":false,\"error_code\":111000,\"message\":\"Position mode remains unchanged as it is already set to your selection.\"}"))
+                    if (IsPositionModeUnchanged(content))
                     {
-                        //
+                        ConfirmPositionMode(positionMode, tSend, true);
                     }
                     else
                     {
-                        SendLogMessage($"Position mode request error. Code: {responseMessage.StatusCode}, {responseMessage.Content}", LogMessageType.Error);
+                        _lastSentPositionMode = null;
+                        SendLogMessage($"Position mode request error. Code: {responseMessage.StatusCode}, {content}", LogMessageType.Error);
+                        SendLogMessage($"WPM FAIL t_send={tSend} err=http_{(int)responseMessage.StatusCode}", LogMessageType.System);
                     }
                 }
             }
             catch (Exception ex)
             {
+                _lastSentPositionMode = null;
                 SendLogMessage(ex.ToString(), LogMessageType.Error);
+                SendLogMessage($"WPM FAIL t_send={tSend} err={ex.GetType().Name}", LogMessageType.System);
             }
+            finally
+            {
+                lock (_positionModeSendLocker)
+                {
+                    _positionModeInFlight = null;
+                }
+            }
+        }
+
+        private void ConfirmPositionMode(string positionMode, long tSend, bool unchanged)
+        {
+            lock (_positionModeSendLocker)
+            {
+                _lastSentPositionMode = positionMode;
+            }
+
+            if (unchanged)
+            {
+                SendLogMessage($"WPM OK_UNCHANGED t_send={tSend} cache={positionMode}", LogMessageType.System);
+            }
+            else
+            {
+                SendLogMessage($"WPM OK t_send={tSend} cache={positionMode}", LogMessageType.System);
+            }
+        }
+
+        // error 111000 means the exchange already holds the mode, so the send is confirmed
+        private static bool IsPositionModeUnchanged(string content)
+        {
+            if (string.IsNullOrEmpty(content))
+            {
+                return false;
+            }
+
+            return content.Contains("{\"success\":false,\"error_code\":111000,\"message\":\"Position mode remains unchanged as it is already set to your selection.\"}");
+        }
+
+        private static string PositionModeErrorCode(string content)
+        {
+            if (string.IsNullOrEmpty(content))
+            {
+                return "none";
+            }
+
+            int start = content.IndexOf("\"error_code\":", StringComparison.Ordinal);
+
+            if (start < 0)
+            {
+                return "none";
+            }
+
+            start += "\"error_code\":".Length;
+
+            int end = start;
+
+            while (end < content.Length && content[end] >= '0' && content[end] <= '9')
+            {
+                end++;
+            }
+
+            return end > start ? content.Substring(start, end - start) : "none";
         }
 
         #endregion
@@ -993,6 +1140,8 @@ namespace OsEngine.Market.Servers.Woo
                     {
                         ConnectEvent();
                     }
+
+                    SendLogMessage("WPM flip Disconnect->Connect", LogMessageType.System);
 
                     SetPositionMode();
                 }
