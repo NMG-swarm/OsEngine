@@ -83,7 +83,10 @@ namespace OsEngine.Market.Servers.Woo
             if (!string.IsNullOrEmpty(previousApiKey) && previousApiKey != _apiKey)
             {
                 // another account keeps its own position mode on the exchange
-                _lastSentPositionMode = null;
+                lock (_positionModeSendLocker)
+                {
+                    _lastSentPositionMode = null;
+                }
             }
 
             HedgeMode = ((ServerParameterBool)ServerParameters[2]).Value;
@@ -248,8 +251,9 @@ namespace OsEngine.Market.Servers.Woo
         // documented limit is 5 requests per 60 seconds per user; 1 per 60s keeps a fivefold margin
         private RateGate _rateGatePositionMode = new RateGate(1, TimeSpan.FromSeconds(60));
 
-        // last mode confirmed by the exchange; null means unconfirmed and forces a re-send
-        private string _lastSentPositionMode = null;
+        // last mode confirmed by the exchange; null means unconfirmed and forces a re-send.
+        // volatile: the enter marker reads it outside the locker
+        private volatile string _lastSentPositionMode = null;
 
         private string _positionModeInFlight = null;
 
@@ -272,21 +276,24 @@ namespace OsEngine.Market.Servers.Woo
                 targetMode = "HEDGE_MODE";
             }
 
-            SendLogMessage($"WPM enter t_send={tSend} tid={Thread.CurrentThread.ManagedThreadId} mode={targetMode} cache={_lastSentPositionMode ?? "none"} status={ServerStatus}", LogMessageType.System);
-
-            lock (_positionModeSendLocker)
-            {
-                if (_lastSentPositionMode == targetMode || _positionModeInFlight == targetMode)
-                {
-                    SendLogMessage($"WPM SKIP t_send={tSend} mode={targetMode} cache={_lastSentPositionMode ?? "none"}", LogMessageType.System);
-                    return;
-                }
-
-                _positionModeInFlight = targetMode;
-            }
+            bool inFlightClaimed = false;
 
             try
             {
+                SendLogMessage($"WPM enter t_send={tSend} tid={Thread.CurrentThread.ManagedThreadId} mode={targetMode} cache={_lastSentPositionMode ?? "none"} status={ServerStatus}", LogMessageType.System);
+
+                lock (_positionModeSendLocker)
+                {
+                    if (_lastSentPositionMode == targetMode || _positionModeInFlight == targetMode)
+                    {
+                        SendLogMessage($"WPM SKIP t_send={tSend} mode={targetMode} cache={_lastSentPositionMode ?? "none"}", LogMessageType.System);
+                        return;
+                    }
+
+                    _positionModeInFlight = targetMode;
+                    inFlightClaimed = true;
+                }
+
                 if (ServerStatus == ServerConnectStatus.Disconnect)
                 {
                     return;
@@ -299,6 +306,8 @@ namespace OsEngine.Market.Servers.Woo
                 // the gate can hold the call for a minute; the pre-gate decision may be stale by now
                 if (_disposed || ServerStatus == ServerConnectStatus.Disconnect)
                 {
+                    // the gate token is spent by this return; the wait makes the lost window observable
+                    SendLogMessage($"WPM DROP t_send={tSend} gate_wait_ms={gateWaitMs} reason=post_gate_guard", LogMessageType.System);
                     return;
                 }
 
@@ -315,7 +324,8 @@ namespace OsEngine.Market.Servers.Woo
 
                     if (_lastSentPositionMode == positionMode)
                     {
-                        SendLogMessage($"WPM SKIP t_send={tSend} mode={positionMode} cache={positionMode}", LogMessageType.System);
+                        // the gate token was already consumed by the post-gate re-check
+                        SendLogMessage($"WPM SKIP t_send={tSend} mode={positionMode} cache={positionMode} gate_wait_ms={gateWaitMs}", LogMessageType.System);
                         return;
                     }
                 }
@@ -349,7 +359,7 @@ namespace OsEngine.Market.Servers.Woo
                     }
                     else
                     {
-                        _lastSentPositionMode = null;
+                        FailPositionMode();
                         SendLogMessage($"Position mode error. {content}", LogMessageType.Error);
                         SendLogMessage($"WPM FAIL t_send={tSend} err=code_{PositionModeErrorCode(content)}", LogMessageType.System);
                     }
@@ -362,7 +372,7 @@ namespace OsEngine.Market.Servers.Woo
                     }
                     else
                     {
-                        _lastSentPositionMode = null;
+                        FailPositionMode();
                         SendLogMessage($"Position mode request error. Code: {responseMessage.StatusCode}, {content}", LogMessageType.Error);
                         SendLogMessage($"WPM FAIL t_send={tSend} err=http_{(int)responseMessage.StatusCode}", LogMessageType.System);
                     }
@@ -370,16 +380,28 @@ namespace OsEngine.Market.Servers.Woo
             }
             catch (Exception ex)
             {
-                _lastSentPositionMode = null;
+                FailPositionMode();
                 SendLogMessage(ex.ToString(), LogMessageType.Error);
                 SendLogMessage($"WPM FAIL t_send={tSend} err={ex.GetType().Name}", LogMessageType.System);
             }
             finally
             {
-                lock (_positionModeSendLocker)
+                if (inFlightClaimed)
                 {
-                    _positionModeInFlight = null;
+                    lock (_positionModeSendLocker)
+                    {
+                        _positionModeInFlight = null;
+                    }
                 }
+            }
+        }
+
+        // a failed or unclassified send keeps the mode unconfirmed so the next call re-sends
+        private void FailPositionMode()
+        {
+            lock (_positionModeSendLocker)
+            {
+                _lastSentPositionMode = null;
             }
         }
 
@@ -1128,7 +1150,8 @@ namespace OsEngine.Market.Servers.Woo
 
                     SendLogMessage("WPM flip Disconnect->Connect", LogMessageType.System);
 
-                    SetPositionMode();
+                    // the 60s position mode gate must not convoy teardown waiting on this same locker
+                    System.Threading.Tasks.Task.Run(() => SetPositionMode());
                 }
             }
         }
