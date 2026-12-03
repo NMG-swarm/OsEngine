@@ -1,4 +1,4 @@
-Статус: planned
+Статус: coding
 
 ## Репорт
 BUG-0849 (Spot-близнец К1 из bug-0845; provenance сессии bug-0849-origin принят Прорабом). BingXServerSpot.RequestCandleHistory (:394 @ 62d43c0) принимает `code==0` без сентинела «1 свеча вместо ошибки»; GetCandleDataToSecurity (:523-535 @ 62d43c0) режет только верхнюю границу `<= endTime`, нижнего фильтра `TimeStart >= startTime` нет. Риск, как в 0845: тихая доставка свечи вне запрошенного окна потребителям (OsDataSet).
@@ -34,14 +34,32 @@ Root cause:Spot-реализация истории не знает ни про 
    - TEST_REQUEST-блок по форме CONNECTORS (sync_id, BUG-0849, bug-0849, run_type, test_id, build_path, commit, test_plan, pass_fail, live_trade по контекстам/БД Смотрителя).
 8. Мера/приоритет: минимальный полный дифф, один файл, ~25 строк; приоритет низкий (условный триггер), как 0845.
 
+## Код
+- branch: fix/bug-0849 от базы 29a6aa4e (tip master на момент ТЗ), commit 3410e8f6993958d596a67ae83d213b5b93273948;
+- diff: project/OsEngine/Market/Servers/BingX/BingXSpot/BingXServerSpot.cs, 1 файл, +27/-1;
+- геометрия: 1:1 верифицированное зеркало 685117a (inWindow-фильтр перед return, ms-границы GetTimeStampMilliSecondsToDateTime, inclusive, ровно один Warning «dropped N» при dropped>0); блок байт-в-байт с донором;
+- доп. по заданию Прораба: при code=="0" в RequestCandleHistory лог LogMessageType.System «RequestCandleHistory accepted code {code}, klines {count}» (не Warning, пины не затрагивает);
+- контракты: сентинел не вносился; null=отказ, []=пустота; верхняя граница <=endTime (:662) не тронута; GetLastCandleHistory не тронут; Futures не тронут;
+- worktree сборки: App/OsEngine-wt-0849-fix detached @3410e8f6; dotnet build OsEngine.csproj exit 0.
+
+## Ретест
+L1 (носитель BUG-0849-diag-01, ветка fix/bug-0849-diag БЕЗ фикса): WServerTester BingXSpot, бумага ADA-USDT, oldDate-окна: (а) контроль — корректное окно с данными; (б) окно за концом данных (делистинг-подобное); (в) окно до листинга. Ждать: полная доставка по каждой группе; логи Engine — UTF-16, маркер DIAG|b0849.
+pass: в DIAG-логе ответ code==0 с dataCount==1 и openTime свечи вне запрошенного окна (для б/в), при этом коннектор не вернул ошибку. fail (нет quirks-формы во всех прогонах): баг остаётся confirmed-by-code, частотность live не наблюдена — решение о пуше за Прорабом/ОдБ.
+L2 (после L1, новый носитель BUG-0849-fix-diag-01 из fix+diag): тот же конфиг + контроль; PASS: ни одной внеоконной свечи в доставке, Warning «dropped» при quirks-ответе, контрольное окно побайтно как в L1; FAIL — правка, пересборка, новый test_id.
+
 ## Покрытие
-Pre-code пин-харнес Artifacts/Tests/bug-0849/SpotWindowPins (порт BingXChunkPins на Spot, ТЗ п.6). RED на дефектной базе доказан: run-fbase-29a6aa4e-{1,2,3}.log (read-only+.sha256, три sha идентичны) VERDICT FBASE_RED_PROVEN, RED={U-S1,U-S3,U-S4,U-S5,U-S7A,U-S7B} — внеоконные свечи доставляются (1/2/36/72), Warning нет; стражи U-S2/U-S6/U-S6b/U-S6c/U-S8/U-S9 PASS. Fixed-верификация (verification only, фильтр-зеркало 685117a незакоммичен в worktree OsEngine-fix-0849, после прогона откат): mut/run-FIXED-G.log FIXED_GREEN, все 12 пинов PASS, U-S7B result=70 reqs=3 Warning «dropped 2». Мутации: M-GT={U-S5,U-S9}, M-LT={U-S6,U-S6c}, M-BOTH=объединение (mut/run-M-*-G.log). Гейты: source-sha.txt (blob 29a6aa4+шов), --sha= движка: fbase B12F8336...798382, fixed E348FB5C...3518D7.
-Не покрыто headless: L1/L2 живой контур через Мастера Коннекторов (diag-ветка, TEST_REQUEST после плана кода); частотность quirks на Spot (Разбор). Юнит-харнес в PR не попадает
+Pre-code пин-харнес Artifacts/Tests/bug-0849/SpotWindowPins (порт BingXChunkPins на Spot, ТЗ п.6). RED на дефектной базе доказан: run-fbase-29a6aa4e-{1,2,3}.log (read-only+.sha256, три sha идентичны) VERDICT FBASE_RED_PROVEN, RED={U-S1,U-S3,U-S4,U-S5,U-S7A,U-S7B} — внеоконные свечи доставляются (1/2/36/72), Warning нет; стражи U-S2/U-S6/U-S6b/U-S6c/U-S8/U-S9 PASS. Fixed-верификация на зеркале (verification only, фильтр 685117a незакоммичен, после прогона откат): mut/run-FIXED-G.log FIXED_GREEN, U-S7B result=70 reqs=3 Warning «dropped 2». Мутации: M-GT={U-S5,U-S9}, M-LT={U-S6,U-S6c}, M-BOTH=объединение (mut/run-M-*-G.log).
+GREEN на РЕАЛЬНОМ коде ветки (этот этап): SpotWindowPins прогнан против commit 3410e8f6 — подопытный BingXServerSpot.base.cs регенерирован make-source.ps1 -Rev 3410e8f6 (blob ae848683, шов 1 токен, patched sha256 FFE90F8F...75B009), движок собран из worktree OsEngine-wt-0849-fix, --sha=C27055550E47105828F49DE6C36CDF183E49DDB6923E41DB04805F51884F8F43, --source-sha задан явно. VERDICT FIXED_GREEN, 12/12 PASS, exit 0; лог run-FIXED-BRANCH-3410e8f6-1.log (read-only + .sha256 DBB1987E...89F7) рядом с RED. U-S7A/U-S7B: ровно один Warning с суммарным числом; U-S5/U-S6/U-S6c: ms-усечённые границы inclusive; U-S9: чистое окно — доставка 36/36 побайтно, полей-мусора нет, warns=0.
+Мутации на ветке не повторялись: блок фильтра побайтово равен верифицированному зеркале 685117a (diff сверялся статически). Фикс-подтверждающий System-лог в RequestCandleHistory вне счётчиков пинов (пины считают Warning/Error).
+Не покрыто headless: L1/L2 живой контур через Мастера Коннекторов (носитель BUG-0849-diag-01 собран, TEST_REQUEST отправлен); частотность quirks на Spot (Разбор). Юнит-харнес в PR не попадает.
 
 ## Синергия
 - origin: 62d43c0c7887d0ad9693f2837f2490b013182a67 «Коннектор BingXSpot» (Egor, 02.02.2024, создание коннектора); https://github.com/AlexWan/OsEngine/commit/62d43c0c7887d0ad9693f2837f2490b013182a67. Проверено fetch --depth=1 (клон shallow, коммит не был локален; stale shallow.lock удалён).
 - Доказательства: @62d43c0 :394 code=="0" без сентинела; :521-535 только верхний фильтр; git diff 62d43c0..HEAD по файлу — klines-семантика не менялась; контраст: master BingXServerFutures :773-781 сентинел активен (только Futures).
 - Связан с: bug-0845 (К1, Futures; донор геометрии фильтра 685117a, рождение из bug-0812/ef3e44b), bug-0813 (контракт null/[]), bug-0811 (quirks-трассы). Отдельный PR.
 - Документация: docs-v3 Spot kline (параметры/порядок полей/пример descending) — выдержка в «Разбор».
-- Харнес: Artifacts/Tests/bug-0849/ (README, SpotWindowPins, mp/harness-f-pins-0849.ps1, mp/mutate-0849.ps1); worktree базы App/OsEngine-fix-0849 detached @29a6aa4; дроверы и логи — в «Покрытие».
-- Веха ТЗ backup-push: fork milestone/bug-0849-tz = a554b959eb446cba9d03bba92e09eafae1703154 (карточка+review-20261203-013, ls-remote верка, PR не открывался)
+- Харнес: Artifacts/Tests/bug-0849/ (README, SpotWindowPins, fbase-subject/ — архив подопытного fbase); дроверы mp/*.ps1 утрачены между сессиями, прогон кодовой фазы воспроизведён вручную по README (make-source -Rev, dotnet build -p:OsEngineProject, gates --sha/--source-sha); worktree базы App/OsEngine-fix-0849 detached @29a6aa4; worktree ветки App/OsEngine-wt-0849-fix @3410e8f6.
+- Код: fix/bug-0849 @ 3410e8f6993958d596a67ae83d213b5b93273948 (база 29a6aa4e). Diag: fix/bug-0849-diag @ f75f43cf93560b857ab1b7426cae196f1620f5d0 (база 29a6aa4e, БЕЗ фикса, маркер DIAG|b0849 в UTF-16 dll).
+- Носитель L1: BUG-0849-diag-01, хранилище Shared\OsEngineTests\BUG-0849-diag-01, приёмный канон Deploy dcc52e86...\App\OsEngineTests\BUG-0849-diag-01; dll sha256 70067A45436CB55BAE26F4A8CBABFD49403FCA8F04F90C33D776CE620ABE1E4C == пин == SI(commit f75f43cf), snapshot-info UTF-8 BOM, маркер DIAG|b0849 в dll найден в UTF-16LE, mcp_port 6510 == McpSettings line1, robots none, live_trade=false.
+- GREEN на ветке: run-FIXED-BRANCH-3410e8f6-1.log (FIXED_GREEN 12/12), sha256 лога DBB1987E9586B99426A8CA6DC4DD5A17BD6D47160064A4EF08EBA177B90B89F7.
+- Веха ТЗ backup-push: fork milestone/bug-0849-tz = a554b959eb446cba9d03bba92e09eafae1703154 (карточка+review-20261203-013; ls-remote верка; tip ветки позднее 6caa4a42b4abc0f4cd3c4b0cbdb591fbbc6958e4 с Покрытие-апдейтом; PR не открывался).

@@ -1,0 +1,11 @@
+﻿bug: BUG-0849
+test_id: BUG-0849-diag-01
+build_type: diag
+branch: fix/bug-0849-diag
+commit: f75f43cf93560b857ab1b7426cae196f1620f5d0
+created: 2026-12-03 16:21:17
+source: C:\Users\Worker\source\repos\nmg\NMG.App\bin\Debug\Deploy\dcc52e861654429a967857c25969a179\App\OsEngine\project\OsEngine\bin\Debug
+mcp_port: 6510
+test_plan: L1 diagnostic oldDate WServerTester BingXSpot ADA-USDT paper: (a) control valid window with data; (b) invalid window beyond data end / delisting-like; (c) window before listing; scan UTF-16 engine log marker DIAG|b0849; live_trade=false
+pass_fail: bug confirmed = DIAG|b0849 line code==0 with dataCount==1 and that candle outside requested window delivered in RUN_FACTS; no quirks shape in run = bug stays confirmed-by-code, live frequency not observed
+robots: none

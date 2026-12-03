@@ -1,0 +1,17 @@
+﻿GATE source: patched BingXServerSpot.base.cs sha256=FFE90F8FC84E046F391F4493116FD9411AF40FED53AA06F1A532EF982475B009
+GATE dll: OsEngine.dll sha256=C27055550E47105828F49DE6C36CDF183E49DDB6923E41DB04805F51884F8F43 at C:\Users\Worker\source\repos\nmg\NMG.App\bin\Debug\Deploy\dcc52e861654429a967857c25969a179\App\Fixer\Artifacts\Tests\bug-0849\SpotWindowPins\bin\Debug\net10.0-windows\OsEngine.dll
+U-S1 quirks-1-candle-below-start: assertion=PASS expected-fixed=PASS -> OK | OUTSIDE-1(quirks): result=0 expect=[]0 dropped@2021-09-20 13:20
+U-S2 guard-1-candle-inside: assertion=PASS expected-fixed=PASS -> OK | GUARD(inside): result=1 warns=0
+U-S3 mixed-chunk-in-out: assertion=PASS expected-fixed=PASS -> OK | MIXED(in+out): result=1 expect=1@2022-10-25 15:20
+U-S4 multi-36-below-start: assertion=PASS expected-fixed=PASS -> OK | MULTI-OUTSIDE: result=0 expect=[]0 dropped
+U-S5 boundary-at-ms-trunc-start: assertion=PASS expected-fixed=PASS -> OK | result=1 warns=1 text=GetCandleDataToSecurity dropped 1 candles outside the requested window
+U-S6 boundary-at-ms-trunc-end: assertion=PASS expected-fixed=PASS -> OK | result=2 warns=0
+U-S6b end-plus-1ms-cut-by-break: assertion=PASS expected-fixed=PASS -> OK | result=1 warns=0 (break-branch silent trim)
+U-S6c subms-end-truncation-kept: assertion=PASS expected-fixed=PASS -> OK | result=2 warns=0 end=+0.5ms
+U-S7A warning-1-drop36: assertion=PASS expected-fixed=PASS -> OK | result=0 warns=1 text=GetCandleDataToSecurity dropped 36 candles outside the requested window
+U-S7B warning-aggregated-2-chunks: assertion=PASS expected-fixed=PASS -> OK | result=70 reqs=3 warns=1 text=GetCandleDataToSecurity dropped 2 candles outside the requested window
+U-S8 P4B-above-end-break-silent: assertion=PASS expected-fixed=PASS -> OK | result=0 reqs=1 warns=0 (break-branch, no filter Warning)
+U-S9 noop-guard-fields-zero-warn: assertion=PASS expected-fixed=PASS -> OK | delivered=36/36 fields=True warns=0
+VERDICT FIXED_GREEN mode=fixed (exit 0)
+RUN_EXIT=0
+OSENGINE_SHA256=C27055550E47105828F49DE6C36CDF183E49DDB6923E41DB04805F51884F8F43
