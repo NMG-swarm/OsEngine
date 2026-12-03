@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- bug-0796 (BUG-0796) G2 units + G1 stand per test-stand plan plan-20261204-001 (partial verdict).
+       Lives on branch test/0796 ONLY (cut from fix/bug-0796 @ 96b77594): never merged into fix/bug-0796
+       or the PR. Console net10.0-windows UseWPF+UseWindowsForms, Reference to OsEngine.dll of the pinned
+       revision via -p:OsEngineDll=... ; driver run-0796-g2.ps1 builds the engine worktree first.
+       Units: U8 Close-during-connect A/B pair (base RED zombie, fix GREEN). U4 Close-vs-helper race N=50.
+       U5 OnClose=0 contract on both new branches. U6 fire-and-forget ConnectAsync + cancel.
+       Stand: S1a1/S1a2/S1b/S1c non-responsive-peer closeCts boundary with live socket counters.
+       Exit: 0 = phase behaved as expected, 1 = deviation, 3 = harness error, 4 = watchdog, 5 = crash. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>Bug0796G2</AssemblyName>
+    <RootNamespace>Bug0796G2</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <OsEngineDll Condition="'$(OsEngineDll)' == ''">..\project\OsEngine\bin\Debug\OsEngine.dll</OsEngineDll>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="OsEngine">
+      <HintPath>$(OsEngineDll)</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>
