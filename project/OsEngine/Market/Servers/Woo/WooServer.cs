@@ -243,7 +243,20 @@ namespace OsEngine.Market.Servers.Woo
                 return;
             }
 
+            long tSend = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+            string modeProbe = "ONE_WAY";
+
+            if (HedgeMode)
+            {
+                modeProbe = "HEDGE_MODE";
+            }
+
+            SendLogMessage($"WPM enter t_send={tSend} tid={Thread.CurrentThread.ManagedThreadId} mode={modeProbe} cache=none status={ServerStatus}", LogMessageType.System);
+
+            long gateStart = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             _rateGateSendOrder.WaitToProceed();
+            long gateWaitMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - gateStart;
 
             try
             {
@@ -265,7 +278,14 @@ namespace OsEngine.Market.Servers.Woo
                 jsonContent.Add("positionMode", positionMode);
 
                 string requestBody = JsonConvert.SerializeObject(jsonContent);
+
+                SendLogMessage($"WPM SENT t_send={tSend} tid={Thread.CurrentThread.ManagedThreadId} path={requestPath} mode={positionMode} gate_wait_ms={gateWaitMs}", LogMessageType.System);
+
                 IRestResponse responseMessage = CreatePrivateQuery(requestPath, Method.PUT, requestBody);
+
+                string content = responseMessage.Content;
+
+                SendLogMessage($"WPM RESP t_send={tSend} http={(int)responseMessage.StatusCode} error_code={PositionModeErrorCode(content)} body_len={(content == null ? 0 : content.Length)}", LogMessageType.System);
 
                 if (responseMessage.StatusCode == System.Net.HttpStatusCode.OK)
                 {
@@ -273,16 +293,17 @@ namespace OsEngine.Market.Servers.Woo
 
                     if (response.success == "true")
                     {
-                        // ignore
+                        SendLogMessage($"WPM OK t_send={tSend} cache=none", LogMessageType.System);
                     }
                     else
                     {
                         if (responseMessage.Content.Contains("{\"success\":false,\"error_code\":111000,\"message\":\"Position mode remains unchanged as it is already set to your selection.\"}"))
                         {
-                            //
+                            SendLogMessage($"WPM OK_UNCHANGED t_send={tSend} cache=none", LogMessageType.System);
                         }
                         else
                         {
+                            SendLogMessage($"WPM FAIL t_send={tSend} err=code_{PositionModeErrorCode(content)}", LogMessageType.System);
                             SendLogMessage($"Position mode error. {responseMessage.Content}", LogMessageType.Error);
                         }
                     }
@@ -291,18 +312,46 @@ namespace OsEngine.Market.Servers.Woo
                 {
                     if (responseMessage.Content.Contains("{\"success\":false,\"error_code\":111000,\"message\":\"Position mode remains unchanged as it is already set to your selection.\"}"))
                     {
-                        //
+                        SendLogMessage($"WPM OK_UNCHANGED t_send={tSend} cache=none", LogMessageType.System);
                     }
                     else
                     {
+                        SendLogMessage($"WPM FAIL t_send={tSend} err=http_{(int)responseMessage.StatusCode}", LogMessageType.System);
                         SendLogMessage($"Position mode request error. Code: {responseMessage.StatusCode}, {responseMessage.Content}", LogMessageType.Error);
                     }
                 }
             }
             catch (Exception ex)
             {
+                SendLogMessage($"WPM FAIL t_send={tSend} err={ex.GetType().Name}", LogMessageType.System);
                 SendLogMessage(ex.ToString(), LogMessageType.Error);
             }
+        }
+
+        private static string PositionModeErrorCode(string content)
+        {
+            if (string.IsNullOrEmpty(content))
+            {
+                return "none";
+            }
+
+            int start = content.IndexOf("\"error_code\":", StringComparison.Ordinal);
+
+            if (start < 0)
+            {
+                return "none";
+            }
+
+            start += "\"error_code\":".Length;
+
+            int end = start;
+
+            while (end < content.Length && content[end] >= '0' && content[end] <= '9')
+            {
+                end++;
+            }
+
+            return end > start ? content.Substring(start, end - start) : "none";
         }
 
         #endregion
@@ -993,6 +1042,8 @@ namespace OsEngine.Market.Servers.Woo
                     {
                         ConnectEvent();
                     }
+
+                    SendLogMessage("WPM flip Disconnect->Connect", LogMessageType.System);
 
                     SetPositionMode();
                 }
