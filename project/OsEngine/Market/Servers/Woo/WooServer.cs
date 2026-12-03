@@ -233,7 +233,7 @@ namespace OsEngine.Market.Servers.Woo
                 _hedgeMode = value;
 
                 // UI must not block behind the 60s position mode gate; the send runs detached
-                System.Threading.Tasks.Task.Run(() => SetPositionMode(true));
+                System.Threading.Tasks.Task.Run(() => SetPositionMode());
             }
         }
 
@@ -256,11 +256,6 @@ namespace OsEngine.Market.Servers.Woo
         private readonly object _positionModeSendLocker = new object();
 
         public void SetPositionMode()
-        {
-            SetPositionMode(false);
-        }
-
-        private void SetPositionMode(bool detachedSend)
         {
             // bug-0634: после Dispose не должно остаться PUT positionMode, ждущий лок/REST-стек
             if (_disposed)
@@ -298,17 +293,7 @@ namespace OsEngine.Market.Servers.Woo
                 }
 
                 long gateStart = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-
-                if (detachedSend)
-                {
-                    // a manual toggle must materialize despite an empty window; the re-checks below guard the send
-                    _rateGatePositionMode.WaitToProceed(1000);
-                }
-                else
-                {
-                    _rateGatePositionMode.WaitToProceed();
-                }
-
+                _rateGatePositionMode.WaitToProceed();
                 long gateWaitMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - gateStart;
 
                 // the gate can hold the call for a minute; the pre-gate decision may be stale by now
