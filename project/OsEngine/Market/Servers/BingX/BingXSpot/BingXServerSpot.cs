@@ -561,6 +561,12 @@ namespace OsEngine.Market.Servers.BinGxSpot
                     candle.State = CandleState.Finished;
                     candle.TimeStart = TimeManager.GetDateTimeFromTimeStamp(Convert.ToInt64(current[0]));
                     candle.Volume = current[7].ToDecimal();
+
+                    if (i < 3)
+                    {
+                        SendLogMessage("DIAG|b0851 raw[" + i + "]=" + string.Join("|", current) + " vol=" + candle.Volume, LogMessageType.Error);
+                    }
+
                     candle.Close = current[4].ToDecimal();
                     candle.High = current[2].ToDecimal();
                     candle.Low = current[3].ToDecimal();
