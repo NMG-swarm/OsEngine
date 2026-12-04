@@ -1235,6 +1235,10 @@ namespace OsEngine.OsTrader.Panels.Tab
         {
             try
             {
+                if (e.RowIndex < 0)
+                {
+                    return;
+                }
                 _gridSecurities.ClearSelection();
 
                 for (int i = 0; i < _gridSecurities.RowCount; i++)
