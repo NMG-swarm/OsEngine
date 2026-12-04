@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- bug-0909 (BUG-0909) unit tests: AServer price-repeat gate vs live enqueue (RED stage).
+       Canon: Bug0895TesterLogUnits.csproj (console net10.0-windows, Reference to OsEngine.dll).
+       Default HintPath is the repo-tracked vendor dll; run-red-0909.ps1 always overrides
+       OsEngineDll with the freshly built pinned dll from the RED-base worktree.
+       Harness path per TZ: GetUninitializedObject over bare AServer subclass, engine fields by
+       name, ServerRealization_NewTradesEvent by reflection, StubRealization for ServerTime setter.
+       T1/T6/T7 RED on origin/master @3a0090d; T2/T3/T4/T5/T8 lock-in guards
+       (Reviews/review-20261204-032.md approve). Local corpus, never goes to PR.
+       Exit: 0 = expected matrix for the active mode confirmed, 1 = mismatch, 3 = harness error. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>Bug0909TradesGateUnits</AssemblyName>
+    <RootNamespace>Bug0909TradesGateUnits</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <OsEngineDll Condition="'$(OsEngineDll)' == ''">..\..\project\OsEngine\bin\Debug\OsEngine.dll</OsEngineDll>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="OsEngine">
+      <HintPath>$(OsEngineDll)</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>
