@@ -1283,7 +1283,7 @@ namespace OsEngine
             }
             catch (Exception error)
             {
-                MessageBox.Show(error.ToString());
+                ReportModeStartFailure(error);
             }
         }
 
@@ -1303,7 +1303,7 @@ namespace OsEngine
             }
             catch (Exception error)
             {
-                MessageBox.Show(error.ToString());
+                ReportModeStartFailure(error);
             }
         }
 
@@ -1323,7 +1323,7 @@ namespace OsEngine
             }
             catch (Exception error)
             {
-                MessageBox.Show(error.ToString());
+                ReportModeStartFailure(error);
             }
         }
 
@@ -1343,7 +1343,7 @@ namespace OsEngine
             }
             catch (Exception error)
             {
-                MessageBox.Show(error.ToString());
+                ReportModeStartFailure(error);
             }
         }
 
@@ -1364,7 +1364,7 @@ namespace OsEngine
             }
             catch (Exception error)
             {
-                MessageBox.Show(error.ToString());
+                ReportModeStartFailure(error);
             }
         }
 
@@ -1383,7 +1383,7 @@ namespace OsEngine
             }
             catch (Exception error)
             {
-                MessageBox.Show(error.ToString());
+                ReportModeStartFailure(error);
             }
         }
 
@@ -1405,7 +1405,7 @@ namespace OsEngine
             }
             catch (Exception error)
             {
-                MessageBox.Show(error.ToString());
+                ReportModeStartFailure(error);
             }
         }
 
@@ -1464,7 +1464,7 @@ namespace OsEngine
             }
             catch (Exception error)
             {
-                MessageBox.Show(error.ToString());
+                ReportModeStartFailure(error);
             }
         }
 
@@ -1486,6 +1486,28 @@ namespace OsEngine
             catch (Exception error)
             {
                 ServerMaster.SendNewLogMessage(error.ToString(), Logging.LogMessageType.Error);
+            }
+        }
+
+        // Enqueue log may drop; LogStartup is the only sync trace that survives process death.
+        // A rethrow from the dialog loses the primary error; under OOM the process must die.
+        private static void ReportModeStartFailure(Exception error)
+        {
+            try { Logging.StartupCrashGuard.LogStartup("Mode start failed. " + error); } catch (Exception) { }
+            try { ServerMaster.SendNewLogMessage("Mode start failed (Error channel). " + error, Logging.LogMessageType.Error); } catch (Exception) { }
+            if (error is OutOfMemoryException)
+            {
+                try { Process.GetCurrentProcess().Kill(); } catch (Exception) { }
+                return;
+            }
+            try { MessageBox.Show(error.ToString()); }
+            catch (Exception dialogError)
+            {
+                try { Logging.StartupCrashGuard.LogStartup("Mode start dialog failed. " + error + " dialog: " + dialogError); } catch (Exception) { }
+                if (dialogError is OutOfMemoryException)
+                {
+                    try { Process.GetCurrentProcess().Kill(); } catch (Exception) { }
+                }
             }
         }
 
@@ -2161,7 +2183,7 @@ namespace OsEngine
             }
             catch (Exception error)
             {
-                MessageBox.Show(error.ToString());
+                ReportModeStartFailure(error);
             }
            
         }
