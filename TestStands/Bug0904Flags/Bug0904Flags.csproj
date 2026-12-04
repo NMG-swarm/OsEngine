@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Flag-derivation RED cases for the OsData per-security time window fix. References the planned
+       SecurityToLoad.TimeWindowFollowsSet member, so this project is EXPECTED TO FAIL COMPILE on baseline
+       (compile-RED proof). It builds and runs green only on the fixed engine. Never in the PR. -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>Bug0904Flags</AssemblyName>
+    <RootNamespace>Bug0904Flags</RootNamespace>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <NoWarn>CS0168;CS0219</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Bug0904Stands\Fixture.cs" Link="Fixture.cs" />
+    <Compile Include="..\Bug0904Stands\LegacyWriter.cs" Link="LegacyWriter.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="OsEngine">
+      <HintPath>$(OutDir)OsEngine.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+
+</Project>
