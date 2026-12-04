@@ -66,6 +66,9 @@ namespace OsEngine.Market.Servers.GateIoData
         {
             _notExistingArchives.Clear();
 
+            // Registry paths point into the temp folder wiped below; they must not outlive it
+            _dailyArchivesPaths.Clear();
+
             string[] files = Directory.GetFiles(_tempDirectory);
 
             if (files.Length > 0)
@@ -758,6 +761,8 @@ namespace OsEngine.Market.Servers.GateIoData
             {
                 startArchiveDate = "202201";
                 endArchiveDate = "202201";
+
+                SendLogMessage("Requested range before first archive month 202201, data before 2022 is not available on server", LogMessageType.System);
             }
 
             List<string> needsDayPaths = new List<string>();
@@ -819,7 +824,17 @@ namespace OsEngine.Market.Servers.GateIoData
                         }
                         else
                         {
-                            continue;
+                            // A registry entry proves the month was unpacked once, not that its day files survived reading
+                            List<string> missingDayPaths = GetMissingDayPaths(needsDayPaths, security, archiveDates[i]);
+
+                            if (missingDayPaths.Count > 0)
+                            {
+                                _dailyArchivesPaths.RemoveAll(p => p.Contains(security.Name + archiveDates[i]));
+
+                                SendLogMessage($"Daily archives stale for {security.Name} {archiveDates[i]}: {missingDayPaths.Count} day files missing on disk. Re-downloading month archive", LogMessageType.System);
+
+                                TryGetTradesByMonth(security, archiveDates[i], secGroup);
+                            }
                         }
                     }
 
@@ -832,6 +847,21 @@ namespace OsEngine.Market.Servers.GateIoData
                             List<Trade> dailyTrades = GetTradesByDay(needsDayPaths[i], security);
 
                             allTrades.AddRange(dailyTrades);
+                        }
+                        else if (needsDayPaths[i].Contains(security.Name + archiveDates[0]) || needsDayPaths[i].Contains(security.Name + archiveDates[1]))
+                        {
+                            // Days outside the two archive months stay silent: the pre-202201 clamp owns them
+                            string missingMonth = archiveDates[0];
+
+                            if (!needsDayPaths[i].Contains(security.Name + archiveDates[0]))
+                            {
+                                missingMonth = archiveDates[1];
+                            }
+
+                            string missingDay = Path.GetFileNameWithoutExtension(needsDayPaths[i]);
+                            missingDay = missingDay.Substring(Math.Max(0, missingDay.Length - 8));
+
+                            SendLogMessage($"Trades no-data: {security.Name} day {missingDay} is not present in month archive {missingMonth}", LogMessageType.Error);
                         }
                     }
                 }
@@ -859,40 +889,68 @@ namespace OsEngine.Market.Servers.GateIoData
 
             string needDay = _dailyArchivesPaths.Find(p => p.Contains(security.Name + startArchiveDate));
 
-            if (needDay != null) // уже есть дневные архивы за этот месяц
+            if (needDay != null)
             {
-                for (int i = 0; i < needsDayPaths.Count; i++)
-                {
-                    if (File.Exists(needsDayPaths[i]))
-                    {
-                        List<Trade> dailyTrades = GetTradesByDay(needsDayPaths[i], security);
+                // A registry entry proves the month was unpacked once, not that its day files survived reading
+                List<string> missingDayPaths = GetMissingDayPaths(needsDayPaths, security, startArchiveDate);
 
-                        trades.AddRange(dailyTrades);
+                if (missingDayPaths.Count > 0)
+                {
+                    _dailyArchivesPaths.RemoveAll(p => p.Contains(security.Name + startArchiveDate));
+
+                    SendLogMessage($"Daily archives stale for {security.Name} {startArchiveDate}: {missingDayPaths.Count} day files missing on disk. Re-downloading month archive", LogMessageType.System);
+
+                    if (!TryGetTradesByMonth(security, startArchiveDate, secGroup))
+                    {
+                        return null;
+                    }
+
+                    // A month archive can legitimately lack days; name each one instead of a silent partial window
+                    foreach (string missingPath in GetMissingDayPaths(needsDayPaths, security, startArchiveDate))
+                    {
+                        string missingDay = Path.GetFileNameWithoutExtension(missingPath);
+                        missingDay = missingDay.Substring(Math.Max(0, missingDay.Length - 8));
+
+                        SendLogMessage($"Trades no-data: {security.Name} day {missingDay} is not present in month archive {startArchiveDate}", LogMessageType.Error);
                     }
                 }
             }
             else // загрузить месячный архив
             {
-                if (TryGetTradesByMonth(security, startArchiveDate, secGroup))
-                {
-                    for (int i = 0; i < needsDayPaths.Count; i++)
-                    {
-                        if (File.Exists(needsDayPaths[i]))
-                        {
-                            List<Trade> dailyTrades = GetTradesByDay(needsDayPaths[i], security);
-
-                            trades.AddRange(dailyTrades);
-                        }
-                    }
-                }
-                else
+                if (!TryGetTradesByMonth(security, startArchiveDate, secGroup))
                 {
                     // не удалось скачать архив, распарсить
                     return null;
                 }
             }
 
+            for (int i = 0; i < needsDayPaths.Count; i++)
+            {
+                if (File.Exists(needsDayPaths[i]))
+                {
+                    List<Trade> dailyTrades = GetTradesByDay(needsDayPaths[i], security);
+
+                    trades.AddRange(dailyTrades);
+                }
+            }
+
             return trades;
+        }
+
+        // Only day files of one archive month; other paths belong to the REST zone or the 202201 clamp
+        private List<string> GetMissingDayPaths(List<string> needsDayPaths, Security security, string archiveDate)
+        {
+            List<string> missing = new List<string>();
+
+            for (int i = 0; i < needsDayPaths.Count; i++)
+            {
+                if (needsDayPaths[i].Contains(security.Name + archiveDate) && !File.Exists(needsDayPaths[i]))
+                {
+                    missing.Add(needsDayPaths[i]);
+                }
+            }
+
+            return missing;
         }
 
         private void NewSecurityCheck(string securityName)
