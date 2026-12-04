@@ -67,6 +67,8 @@ namespace OsEngine.Market.Servers.GateIoData
             _notExistingArchives.Clear();
 
             // Registry paths point into the temp folder wiped below; they must not outlive it
+            DiagTrace($"dispose registry_cleared={_dailyArchivesPaths.Count}");
+
             _dailyArchivesPaths.Clear();
 
             string[] files = Directory.GetFiles(_tempDirectory);
@@ -763,6 +765,8 @@ namespace OsEngine.Market.Servers.GateIoData
                 endArchiveDate = "202201";
 
                 SendLogMessage("Requested range before first archive month 202201, data before 2022 is not available on server", LogMessageType.System);
+
+                DiagTrace($"clamp raw_start_year={startTime.Year} months={startArchiveDate}");
             }
 
             List<string> needsDayPaths = new List<string>();
@@ -820,12 +824,16 @@ namespace OsEngine.Market.Servers.GateIoData
 
                         if (needDay == null) // нет архивов за этот месяц
                         {
-                            TryGetTradesByMonth(security, archiveDates[i], secGroup);
+                            DiagTrace($"two_month month={archiveDates[i]} clean_miss");
+
+                            DiagTrace($"two_month redownload ok={TryGetTradesByMonth(security, archiveDates[i], secGroup)}");
                         }
                         else
                         {
                             // A registry entry proves the month was unpacked once, not that its day files survived reading
                             List<string> missingDayPaths = GetMissingDayPaths(needsDayPaths, security, archiveDates[i]);
+
+                            DiagTrace($"two_month month={archiveDates[i]} hit missing={missingDayPaths.Count}");
 
                             if (missingDayPaths.Count > 0)
                             {
@@ -833,7 +841,7 @@ namespace OsEngine.Market.Servers.GateIoData
 
                                 SendLogMessage($"Daily archives stale for {security.Name} {archiveDates[i]}: {missingDayPaths.Count} day files missing on disk. Re-downloading month archive", LogMessageType.System);
 
-                                TryGetTradesByMonth(security, archiveDates[i], secGroup);
+                                DiagTrace($"two_month redownload ok={TryGetTradesByMonth(security, archiveDates[i], secGroup)}");
                             }
                         }
                     }
@@ -889,6 +897,8 @@ namespace OsEngine.Market.Servers.GateIoData
 
             string needDay = _dailyArchivesPaths.Find(p => p.Contains(security.Name + startArchiveDate));
 
+            DiagTrace($"one_month month={startArchiveDate} hit={needDay != null} needs={needsDayPaths.Count}");
+
             if (needDay != null)
             {
                 // A registry entry proves the month was unpacked once, not that its day files survived reading
@@ -902,9 +912,12 @@ namespace OsEngine.Market.Servers.GateIoData
 
                     if (!TryGetTradesByMonth(security, startArchiveDate, secGroup))
                     {
+                        DiagTrace("one_month redownload fail");
+
                         return null;
                     }
 
+                    DiagTrace("one_month redownload ok");
                     // A month archive can legitimately lack days; name each one instead of a silent partial window
                     foreach (string missingPath in GetMissingDayPaths(needsDayPaths, security, startArchiveDate))
                     {
@@ -920,8 +933,12 @@ namespace OsEngine.Market.Servers.GateIoData
                 if (!TryGetTradesByMonth(security, startArchiveDate, secGroup))
                 {
                     // не удалось скачать архив, распарсить
+                    DiagTrace("one_month miss_download fail");
+
                     return null;
                 }
+
+                DiagTrace("one_month miss_download ok");
             }
 
             for (int i = 0; i < needsDayPaths.Count; i++)
@@ -953,6 +970,12 @@ namespace OsEngine.Market.Servers.GateIoData
             return missing;
         }
 
+        // Diagnostic markers. Live-run oracles read them from the engine log
+        private void DiagTrace(string message)
+        {
+            SendLogMessage($"[DIAG|b0891] {message}", LogMessageType.System);
+        }
+
         private void NewSecurityCheck(string securityName)
         {
             if (_currSecurity == string.Empty)
@@ -975,6 +998,8 @@ namespace OsEngine.Market.Servers.GateIoData
                         }
                     }
                 }
+
+                DiagTrace($"security_switch registry_cleared={_dailyArchivesPaths.Count}");
 
                 _dailyArchivesPaths.Clear();
 
@@ -1037,7 +1062,11 @@ namespace OsEngine.Market.Servers.GateIoData
         private bool TryGetTradesByMonth(Security security, string archiveDate, string secGroup)
         {
             if (_notExistingArchives.Contains(security.Name + archiveDate)) // данного архива нет на сервере
+            {
+                DiagTrace($"neg_cache gate {security.Name} {archiveDate}");
+
                 return false;
+            }
 
             try
             {
@@ -1052,6 +1081,8 @@ namespace OsEngine.Market.Servers.GateIoData
                     archivePath += secGroup + $"/trades/{archiveDate}/{security.Name}-{archiveDate}.csv.gz";  // https://download.gatedata.org/futures_usdt/trades/202508/ADA_USDT-202508.csv.gz - ОК
                 }
 
+                DiagTrace($"http_get {archivePath}");
+
                 string gzipArchivePath = DownloadGZipArchive(archivePath, archiveDate, security.Name);
 
                 if (gzipArchivePath != null)
@@ -1065,6 +1096,8 @@ namespace OsEngine.Market.Servers.GateIoData
                         if (dailyTradesPaths.Count > 0)
                         {
                             _dailyArchivesPaths.AddRange(dailyTradesPaths);
+
+                            DiagTrace($"month_ok {archiveDate} days={dailyTradesPaths.Count}");
 
                             SendLogMessage($"Trades {security.Name} for {archiveDate} processed", LogMessageType.System);
 
