@@ -376,6 +376,8 @@ namespace OsEngine.Market.Servers.Alor
                 {
                     AlorSecurity item = stocks[i];
 
+                    DiagLogSecurity(item);
+
                     SecurityType instrumentType = GetSecurityType(item);
 
                     if (!CheckNeedSecurity(instrumentType))
@@ -595,6 +597,8 @@ namespace OsEngine.Market.Servers.Alor
 
                     _securities.Add(newSecurity);
                 }
+
+                DiagLogSecuritiesMisses(stocks);
             }
             catch (Exception e)
             {
@@ -2119,6 +2123,8 @@ namespace OsEngine.Market.Servers.Alor
             MyTradeAlor baseMessage =
             JsonConvert.DeserializeAnonymousType(data, new MyTradeAlor());
 
+            SendLogMessage($"[0908-D] TRADE {baseMessage.symbol}: qty={baseMessage.qty} price={baseMessage.price} side={baseMessage.side} orderno={baseMessage.orderno}", LogMessageType.System);
+
             MyTrade trade = new MyTrade();
 
             trade.SecurityNameCode = baseMessage.symbol;
@@ -2159,6 +2165,8 @@ namespace OsEngine.Market.Servers.Alor
 
         private void UpDatePositionOnBoard(string data, string portfolioName)
         {
+            DiagLogPosition(data);
+
             PositionOnBoardAlor baseMessage =
                        JsonConvert.DeserializeAnonymousType(data, new PositionOnBoardAlor());
 
@@ -2585,11 +2593,13 @@ namespace OsEngine.Market.Servers.Alor
                 {
                     MarketOrderAlorRequest body = GetMarketRequestObj(order);
                     requestRest.AddJsonBody(body);
+                    DiagLogOrderRequest(body.side, body.type, body.quantity, 0m, false, order.SecurityNameCode);
                 }
                 else if (order.TypeOrder == OrderPriceType.Limit)
                 {
                     LimitOrderAlorRequest body = GetLimitRequestObj(order);
                     requestRest.AddJsonBody(body);
+                    DiagLogOrderRequest(body.side, body.type, body.quantity, body.price, true, order.SecurityNameCode);
                 }
 
                 RestClient client = new RestClient(_restApiHost);
@@ -3382,10 +3392,173 @@ namespace OsEngine.Market.Servers.Alor
 
         private void SendLogMessage(string message, LogMessageType messageType)
         {
-            LogMessageEvent?.Invoke(message, messageType);
+            LogMessageEvent?.Invoke(DiagMaskPortfolio(message), messageType);
         }
 
         public event Action<string, LogMessageType> LogMessageEvent;
+
+        #region Diagnostics
+
+        private static readonly string[] _diagSymbols = new string[] { "IMOEXF", "SBERF", "GAZPF", "SRZ6", "GZZ6", "NRV6", "SBER" };
+
+        private readonly Dictionary<string, string> _diagBoards = new Dictionary<string, string>();
+
+        private readonly HashSet<string> _diagPosSeen = new HashSet<string>();
+
+        private int _diagOptionBudget = 15;
+
+        private bool _diagSecDumpDone = false;
+
+        // Account identifiers must never reach log files, every line passes this single mask.
+        private string DiagMaskPortfolio(string text)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                return text;
+            }
+
+            string[] portfolios = new string[] { _portfolioSpotId, _portfolioFutId, _portfolioCurrencyId, _portfolioSpareId };
+
+            for (int i = 0; i < portfolios.Length; i++)
+            {
+                if (!string.IsNullOrEmpty(portfolios[i]) && portfolios[i].Length > 2 && text.Contains(portfolios[i]))
+                {
+                    text = text.Replace(portfolios[i], portfolios[i].Substring(0, 2) + "**");
+                }
+            }
+
+            return text;
+        }
+
+        private bool DiagIsTargetSymbol(string symbol)
+        {
+            for (int i = 0; i < _diagSymbols.Length; i++)
+            {
+                if (_diagSymbols[i] == symbol)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private void DiagLogSecurity(AlorSecurity item)
+        {
+            if (_diagSecDumpDone || item == null || string.IsNullOrEmpty(item.symbol))
+            {
+                return;
+            }
+
+            bool isTarget = DiagIsTargetSymbol(item.symbol);
+
+            if (!isTarget)
+            {
+                if (GetSecurityType(item) != SecurityType.Option || _diagOptionBudget <= 0)
+                {
+                    return;
+                }
+
+                _diagOptionBudget--;
+            }
+
+            _diagBoards[item.symbol] = item.board;
+
+            SendLogMessage($"[0908-D] SEC {item.symbol}: {JsonConvert.SerializeObject(item)}", LogMessageType.System);
+        }
+
+        private void DiagLogSecuritiesMisses(List<AlorSecurity> stocks)
+        {
+            if (_diagSecDumpDone)
+            {
+                return;
+            }
+
+            _diagSecDumpDone = true;
+
+            for (int i = 0; i < _diagSymbols.Length; i++)
+            {
+                bool found = false;
+
+                for (int j = 0; j < stocks.Count; j++)
+                {
+                    if (stocks[j].symbol == _diagSymbols[i])
+                    {
+                        found = true;
+                        break;
+                    }
+                }
+
+                if (!found)
+                {
+                    SendLogMessage($"[0908-D] SEC-MISS {_diagSymbols[i]}", LogMessageType.System);
+                }
+            }
+
+            string search = "";
+
+            for (int j = 0; j < stocks.Count; j++)
+            {
+                if (stocks[j].symbol != null && stocks[j].symbol.Contains("IMOEX"))
+                {
+                    search += stocks[j].symbol + "=" + stocks[j].lotsize + ",";
+                }
+            }
+
+            SendLogMessage($"[0908-D] SEC IMOEX-SEARCH: {search}", LogMessageType.System);
+        }
+
+        private void DiagLogPosition(string data)
+        {
+            try
+            {
+                PositionOnBoardAlor message =
+                    JsonConvert.DeserializeAnonymousType(data, new PositionOnBoardAlor());
+
+                if (message == null || string.IsNullOrEmpty(message.symbol))
+                {
+                    return;
+                }
+
+                decimal volume;
+
+                if (!DiagIsTargetSymbol(message.symbol)
+                    && !(decimal.TryParse(message.volume, out volume) && volume != 0))
+                {
+                    return;
+                }
+
+                if (!_diagPosSeen.Add(message.symbol + "|" + data))
+                {
+                    return;
+                }
+
+                SendLogMessage($"[0908-D] POS {message.symbol}: {data}", LogMessageType.System);
+            }
+            catch (Exception error)
+            {
+                SendLogMessage("[0908-D] POS parse error: " + error.Message, LogMessageType.Error);
+            }
+        }
+
+        // Wire quantity is the decision point, logged without comment and with masked portfolio.
+        private void DiagLogOrderRequest(string side, string type, int quantity, decimal price, bool hasPrice, string symbol)
+        {
+            string board = "?";
+
+            _diagBoards.TryGetValue(symbol, out board);
+
+            string pricePart = "";
+
+            if (hasPrice)
+            {
+                pricePart = " price=" + price;
+            }
+
+            SendLogMessage($"[0908-D] ORD {symbol}: side={side} type={type} quantity={quantity} board={board}{pricePart} portfolio=<MASK>", LogMessageType.System);
+        }
+
+        #endregion
 
         public event Action<Funding> FundingUpdateEvent { add { } remove { } }
 
