@@ -282,16 +282,25 @@ namespace OsEngine.Market.Servers.Woo
             {
                 SendLogMessage($"WPM enter t_send={tSend} tid={Thread.CurrentThread.ManagedThreadId} mode={targetMode} cache={_lastSentPositionMode ?? "none"} status={ServerStatus}", LogMessageType.System);
 
+                string cacheAtCheck;
+                bool skipPreGate;
+
                 lock (_positionModeSendLocker)
                 {
-                    if (_lastSentPositionMode == targetMode || _positionModeInFlight == targetMode)
-                    {
-                        SendLogMessage($"WPM SKIP t_send={tSend} mode={targetMode} cache={_lastSentPositionMode ?? "none"}", LogMessageType.System);
-                        return;
-                    }
+                    cacheAtCheck = _lastSentPositionMode ?? "none";
+                    skipPreGate = _lastSentPositionMode == targetMode || _positionModeInFlight == targetMode;
 
-                    _positionModeInFlight = targetMode;
-                    inFlightClaimed = true;
+                    if (!skipPreGate)
+                    {
+                        _positionModeInFlight = targetMode;
+                        inFlightClaimed = true;
+                    }
+                }
+
+                if (skipPreGate)
+                {
+                    SendLogMessage($"WPM SKIP t_send={tSend} mode={targetMode} cache={cacheAtCheck}", LogMessageType.System);
+                    return;
                 }
 
                 if (ServerStatus == ServerConnectStatus.Disconnect)
@@ -312,6 +321,7 @@ namespace OsEngine.Market.Servers.Woo
                 }
 
                 string positionMode;
+                bool skipPostGate;
 
                 lock (_positionModeSendLocker)
                 {
@@ -322,12 +332,14 @@ namespace OsEngine.Market.Servers.Woo
                         positionMode = "HEDGE_MODE";
                     }
 
-                    if (_lastSentPositionMode == positionMode)
-                    {
-                        // the gate token was already consumed by the post-gate re-check
-                        SendLogMessage($"WPM SKIP t_send={tSend} mode={positionMode} cache={positionMode} gate_wait_ms={gateWaitMs}", LogMessageType.System);
-                        return;
-                    }
+                    skipPostGate = _lastSentPositionMode == positionMode;
+                }
+
+                if (skipPostGate)
+                {
+                    // WaitToProceed spends the gate token before this re-check, not the re-check itself
+                    SendLogMessage($"WPM SKIP t_send={tSend} mode={positionMode} cache={positionMode} gate_wait_ms={gateWaitMs}", LogMessageType.System);
+                    return;
                 }
 
                 string requestPath = "/v3/futures/positionMode";
