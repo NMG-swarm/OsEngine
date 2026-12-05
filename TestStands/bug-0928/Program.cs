@@ -262,7 +262,7 @@ namespace Bug0928SetResolveUnits
             OptimizerDataStorage tick = NewStorage(log);
             SetPrivateField(tick, "_typeTesterData", TesterDataType.TickAllCandleState);
             tick.SetNewSet(SetT);
-            InvokePrivate(tick, "LoadSingleSecurity", new object[] { @"Data\Set_" + SetT + "\SYM2T" });
+            InvokePrivate(tick, "LoadSingleSecurity", new object[] { @"Data\Set_" + SetT + @"\SYM2T" });
             int relDelta = CountSecurities(tick);
             int errBefore = CountError(log, null);
             InvokePrivate(tick, "LoadSingleSecurity", new object[] { Path.Combine(_base, @"Data\Set_" + SetT, "SYM2T") });
