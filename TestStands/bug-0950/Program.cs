@@ -4,6 +4,7 @@
 // the "last line" while never fills lastString, SetCandleFromString(null) throws into the silent per-file catch,
 // and the paper disappears without any log line. A trailing blank line poisons the same point on long files.
 // T5 pins the missing observability: rejection must produce exactly one Error log naming the file.
+// T6 pins the same observability and the Add/Remove pairing in a mixed folder: valid neighbours must survive.
 
 using System;
 using System.Collections.Generic;
@@ -40,8 +41,15 @@ namespace Bug0950RedStand
             public string ThrowText = "";
             public readonly List<LogLine> Lines = new List<LogLine>();
             public readonly List<string> SecurityNames = new List<string>();
+            public readonly List<TesterSnap> Testers = new List<TesterSnap>();
             public int TesterCount = -1;
             public DateTime TimeEnd = DateTime.MinValue;
+        }
+
+        private sealed class TesterSnap
+        {
+            public string Name = "";
+            public DateTime TimeEnd;
         }
 
         private static int Main(string[] args)
@@ -92,6 +100,7 @@ namespace Bug0950RedStand
                 RunT4();
                 RunT4b();
                 RunT5();
+                RunT6();
             }
             catch (Exception error)
             {
@@ -254,6 +263,156 @@ namespace Bug0950RedStand
                 + (outcome.Lines.Count > 0 ? " first=" + Flatten(outcome.Lines[0].Text) : ""));
         }
 
+        // T6 (U2 + Add/Remove pairing): mixed Candle folder, two valid files and three rejected neighbours.
+        // Every rejection must log exactly one distinct Error line naming its own path and must remove only
+        // its own placeholder; valid neighbours must survive with their TimeEnd.
+        private static void RunT6()
+        {
+            T6Layout("T6a", new string[] { "garbage", "l19", "l100", "zero", "blank" });
+            T6Layout("T6b", new string[] { "l19", "garbage", "l100", "zero", "blank" });
+            T6Layout("T6c", new string[] { "l19", "l100", "zero", "blank", "garbage" });
+        }
+
+        // Processing order is pinned by the alphabetical 1_..5_ file-name prefixes of the layout.
+        private static void T6Layout(string id, string[] rolesInOrder)
+        {
+            string label = "mixed folder keeps 2 valid papers and logs exactly 3 distinct Error lines by path"
+                + " (pin=U2+Add/Remove pairing)";
+            string folder = Path.Combine(_scratch, "Set_b0950", "SYM_" + id.ToLowerInvariant() + "_mixed", "Candle");
+            Directory.CreateDirectory(folder);
+
+            Dictionary<string, string> paths = new Dictionary<string, string>();
+            Dictionary<string, DateTime> validEnds = new Dictionary<string, DateTime>();
+            List<string> validRoles = new List<string>();
+            List<string> rejectedRoles = new List<string>();
+
+            for (int i = 0; i < rolesInOrder.Length; i++)
+            {
+                string role = rolesInOrder[i];
+                string path = Path.Combine(folder, (i + 1) + "_" + role + ".csv");
+                paths[role] = path;
+                if (role == "l19")
+                {
+                    WriteLines(path, Lines(19, 10));
+                    validEnds[Path.GetFileName(path)] = CandleTime(18, 10);
+                    validRoles.Add(role);
+                }
+                else if (role == "l100")
+                {
+                    WriteLines(path, Lines(100, 1));
+                    validEnds[Path.GetFileName(path)] = CandleTime(99, 1);
+                    validRoles.Add(role);
+                }
+                else if (role == "garbage")
+                {
+                    WriteLines(path, new string[]
+                    {
+                        "garbage_header,x,x,x,x,x,x",
+                        "20110111,100000,notopen,nothigh,nolow,noclose,2752",
+                        "###,###"
+                    });
+                    rejectedRoles.Add(role);
+                }
+                else if (role == "zero")
+                {
+                    File.WriteAllBytes(path, new byte[0]);
+                    rejectedRoles.Add(role);
+                }
+                else
+                {
+                    WriteLines(path, new string[] { "", "" });
+                    rejectedRoles.Add(role);
+                }
+            }
+
+            Outcome outcome = RunLoad(folder);
+            if (outcome.Threw)
+            {
+                Report(id, label, false, "THROW-SHAPE: " + outcome.ThrowText);
+                return;
+            }
+
+            int errors = CountType(outcome, LogMessageType.Error);
+
+            bool papersOk = outcome.Testers.Count == validEnds.Count;
+            for (int i = 0; i < outcome.Testers.Count && papersOk; i++)
+            {
+                DateTime expected;
+                if (!validEnds.TryGetValue(outcome.Testers[i].Name, out expected)
+                    || outcome.Testers[i].TimeEnd != expected)
+                {
+                    papersOk = false;
+                }
+            }
+
+            bool logsOk = outcome.Lines.Count == rejectedRoles.Count && errors == rejectedRoles.Count;
+            HashSet<string> distinct = new HashSet<string>();
+            for (int i = 0; i < outcome.Lines.Count; i++)
+            {
+                if (outcome.Lines[i].Type != LogMessageType.Error)
+                {
+                    logsOk = false;
+                }
+                else
+                {
+                    distinct.Add(outcome.Lines[i].Text);
+                }
+            }
+            logsOk = logsOk && distinct.Count == rejectedRoles.Count;
+
+            for (int r = 0; r < rejectedRoles.Count && logsOk; r++)
+            {
+                int hits = 0;
+                for (int j = 0; j < outcome.Lines.Count; j++)
+                {
+                    if (outcome.Lines[j].Type == LogMessageType.Error
+                        && outcome.Lines[j].Text.Contains(paths[rejectedRoles[r]])
+                        && outcome.Lines[j].Text.Contains("The candle file is rejected"))
+                    {
+                        hits++;
+                    }
+                }
+                if (hits != 1)
+                {
+                    logsOk = false;
+                }
+            }
+
+            for (int v = 0; v < validRoles.Count && logsOk; v++)
+            {
+                for (int j = 0; j < outcome.Lines.Count; j++)
+                {
+                    if (outcome.Lines[j].Text.Contains(paths[validRoles[v]]))
+                    {
+                        logsOk = false;
+                    }
+                }
+            }
+
+            if (papersOk && logsOk)
+            {
+                Report(id, label, true,
+                    "papers=2 timeEnds as on single-file legs, 3 distinct Error lines, one per rejected path");
+                return;
+            }
+
+            if (errors == 0 && papersOk == false)
+            {
+                Report(id, label, false,
+                    "SILENT-U2 reproduced: every rejection fell into the silent per-file catch, 0 Error lines,"
+                    + " papers=" + outcome.Testers.Count
+                    + " (the 19-line valid file also drops via the T1 base defect here)"
+                    + " | GREEN expects papers=2 and 3 distinct Error lines naming the rejected paths");
+                return;
+            }
+
+            Report(id, label, false,
+                "UNEXPECTED-SHAPE: papers=" + outcome.Testers.Count + " lines=" + outcome.Lines.Count
+                + " errors=" + errors + " distinct=" + distinct.Count + " papersOk=" + papersOk
+                + " logsOk=" + logsOk
+                + (outcome.Lines.Count > 0 ? " first=" + Flatten(outcome.Lines[0].Text) : ""));
+        }
+
         // Shared predicate: single-file folder, paper committed with the expected TimeEnd and no log noise.
         private static void ShortFileCase(string id, string label, string sym, string fileName, DateTime expectedEnd)
         {
@@ -361,6 +520,17 @@ namespace Bug0950RedStand
                 if (list.Count > 0 && list[0] != null)
                 {
                     outcome.TimeEnd = list[0].TimeEnd;
+                }
+                for (int i = 0; i < list.Count; i++)
+                {
+                    if (list[i] == null)
+                    {
+                        continue;
+                    }
+                    TesterSnap snap = new TesterSnap();
+                    snap.Name = list[i].Security != null ? list[i].Security.Name : "";
+                    snap.TimeEnd = list[i].TimeEnd;
+                    outcome.Testers.Add(snap);
                 }
             }
         }
