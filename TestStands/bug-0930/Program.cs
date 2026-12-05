@@ -365,6 +365,11 @@ namespace Bug0930Red
             ResetSeamState();
             SetSeam(BlockingFake());
 
+            // A cold net10 process spawns three lazy GC threads on the first foreground collection.
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            Thread.Sleep(150);
+
             int before = Threads();
             Stopwatch watch = Stopwatch.StartNew();
             TryBeep();
