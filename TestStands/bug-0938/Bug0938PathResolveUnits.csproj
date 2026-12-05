@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- bug-0938 (BUG-0938) unit tests: OptimizerDataStorage non-Set config path resolve vs CWD (RED stage, TZ F1+F3, V1-V5).
+       Canon: TestStands/bug-0928 (csproj + run-red shape), dll-host headless-WPF.
+       Default HintPath is the repo-tracked vendor dll; run-red-0938.ps1 always overrides
+       OsEngineDll with the immutable RED-pinned dll (sha in RED-PIN.txt, vendor-gated).
+       V6 (margin/tax tables) removed with F2 by prorab decision, never referenced here.
+       Exit: 0 = expected matrix for the active profile confirmed, 1 = mismatch, 3 = harness error. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>Bug0938PathResolveUnits</AssemblyName>
+    <RootNamespace>Bug0938PathResolveUnits</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <OsEngineDll Condition="'$(OsEngineDll)' == ''">..\..\project\OsEngine\bin\Debug\OsEngine.dll</OsEngineDll>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="OsEngine">
+      <HintPath>$(OsEngineDll)</HintPath>
+    </Reference>
+    <!-- OsEngine loads Newtonsoft.Json in its ctor; the entry must be Private=true so it lands in deps.json and the app dir. -->
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>..\..\..\..\OsEngine\project\OsEngine\bin\Debug\Newtonsoft.Json.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>
