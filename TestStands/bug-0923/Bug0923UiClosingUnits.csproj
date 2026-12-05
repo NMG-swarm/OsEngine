@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- bug-0923 (BUG-0923) unit tests: OptimizerUi.Ui_Closing must request executor stop.
+       Canon: TestStands/bug-0927 (csproj shape, run-red protocol, redpin/vendor gates).
+       Default HintPath is the repo-tracked vendor dll; run-red-0923.ps1 always overrides
+       OsEngineDll with the immutable RED-pinned dll (sha pinned in RED-PIN.txt, vendor-gated).
+       Source gates read project/ files from the worktree passed via the repo argument.
+       Behavior rows: Ui_Closing replicas U1-U4 + U9, executor U5, phase-loop replica U6,
+       guard-silencing U7, real AsyncBotFactory lifecycle U8.
+       U1-SRC/U2-SRC/U3-SRC/U7-SRC are RED on the unfixed base; all other rows lock in
+       existing stop/guard/factory semantics (PASS both modes).
+       Exit: 0 = expected matrix for the active mode confirmed, 1 = mismatch, 3 = harness error. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>Bug0923UiClosingUnits</AssemblyName>
+    <RootNamespace>Bug0923UiClosingUnits</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <NoWarn>$(NoWarn);SYSLIB0050</NoWarn>
+    <OsEngineDll Condition="'$(OsEngineDll)' == ''">..\..\project\OsEngine\bin\Debug\OsEngine.dll</OsEngineDll>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="OsEngine">
+      <HintPath>$(OsEngineDll)</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>
