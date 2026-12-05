@@ -143,7 +143,10 @@ namespace OsEngine.Market.Servers
                         allTrades != null && Thread.CurrentThread.Name != "deleteThread" && i1 < allTrades.Length;
                         i1++)
                     {
-                        if (allTrades[i1].Count == 0)
+                        // AServer replaces the whole list on trade-memory trim; the snapshot keeps the walk consistent
+                        List<Trade> trades = allTrades[i1];
+
+                        if (trades.Count == 0)
                         {
                             continue;
                         }
@@ -155,51 +158,75 @@ namespace OsEngine.Market.Servers
 
                         if (_securities == null ||
                             (_securities != null &&
-                             _securities.Find(security => security.Name == allTrades[i1][0].SecurityNameCode) == null))
+                             _securities.Find(security => security.Name == trades[0].SecurityNameCode) == null))
                         {
                             continue;
                         }
 
                         TradeSaveInfo tradeInfo =
-                            _tradeSaveInfo.Find(s => s.NameSecurity == allTrades[i1][0].SecurityNameCode);
+                            _tradeSaveInfo.Find(s => s.NameSecurity == trades[0].SecurityNameCode);
 
                         if (tradeInfo == null)
                         {
                             tradeInfo = new TradeSaveInfo();
-                            tradeInfo.NameSecurity = allTrades[i1][0].SecurityNameCode;
+                            tradeInfo.NameSecurity = trades[0].SecurityNameCode;
                             _tradeSaveInfo.Add(tradeInfo);
                         }
 
-                        if (tradeInfo.LastSaveIndex >= allTrades[i1].Count)
+                        DateTime savedTime = tradeInfo.LastSaveObjectTime;
+                        int savedMicro = tradeInfo.LastSaveMicroSeconds;
+
+                        // head trims shift positions at any moment, so the already saved boundary is found by time
+                        int start = 0;
+                        if (savedTime != DateTime.MinValue)
+                        {
+                            start = trades.Count - 1;
+                            for (int j = trades.Count - 2; j >= 0; j--)
+                            {
+                                if (trades[j].Time < savedTime
+                                    || (trades[j].Time == savedTime && trades[j].MicroSeconds <= savedMicro))
+                                {
+                                    start = j + 1;
+                                    break;
+                                }
+                            }
+                        }
+
+                        if (start > trades.Count - 2)
                         {
                             continue;
                         }
 
-                        int lastSecond = allTrades[i1][tradeInfo.LastSaveIndex].Time.Second;
-                        int lastMillisecond = allTrades[i1][tradeInfo.LastSaveIndex].MicroSeconds;
-
-                        string name = allTrades[i1][0].SecurityNameCode;
+                        string name = trades[0].SecurityNameCode;
 
                         name = name.Replace("/","");
 
                         StreamWriter writer =
                             new StreamWriter(_pathName + @"\" + name + ".txt", true);
-                        for (int i = tradeInfo.LastSaveIndex; i < allTrades[i1].Count - 1; i++)
+                        int lastSecond = savedTime.Second;
+                        int lastMillisecond = savedMicro;
+                        Trade lastWritten = null;
+                        for (int i = start; i < trades.Count - 1; i++)
                         {
-                            if (allTrades[i1][i].MicroSeconds == 0)
+                            if (trades[i].MicroSeconds == 0)
                             { // for some time in microseconds if the connector did not issue them to us / генерим какое-то время микросекунд, если нам коннектор их не выдал
-                                if (lastSecond != allTrades[i1][i].Time.Second)
+                                if (lastSecond != trades[i].Time.Second)
                                 {
                                     lastMillisecond = 0;
-                                    lastSecond = allTrades[i1][i].Time.Second;
+                                    lastSecond = trades[i].Time.Second;
                                 }
 
-                                allTrades[i1][i].MicroSeconds = lastMillisecond += 10;
+                                trades[i].MicroSeconds = lastMillisecond += 10;
                             }
 
-                            writer.WriteLine(allTrades[i1][i].GetSaveString());
+                            writer.WriteLine(trades[i].GetSaveString());
+                            lastWritten = trades[i];
                         }
-                        tradeInfo.LastSaveIndex = allTrades[i1].Count - 1;
+                        if (lastWritten != null)
+                        {
+                            tradeInfo.LastSaveObjectTime = lastWritten.Time;
+                            tradeInfo.LastSaveMicroSeconds = lastWritten.MicroSeconds;
+                        }
                         writer.Close();
 
 
@@ -295,6 +322,49 @@ namespace OsEngine.Market.Servers
 
                             newList.Add(newTrade);
                         }
+
+                        // The append boundary is the last real file line, independent of the DaysToLoad window
+                        DateTime lastSavedTime = DateTime.MinValue;
+                        int lastSavedMicro = 0;
+                        for (int i2 = tradesInStr.Count - 1; i2 >= 0; i2--)
+                        {
+                            string savedLine = tradesInStr[i2];
+
+                            // a blank line returns from the parser silently and leaves Time at default
+                            if (string.IsNullOrWhiteSpace(savedLine))
+                            {
+                                continue;
+                            }
+
+                            Trade savedTrade = new Trade();
+
+                            try
+                            {
+                                savedTrade.SetTradeFromString(savedLine);
+                            }
+                            catch
+                            {
+                                continue;
+                            }
+
+                            if (savedTrade.Time == DateTime.MinValue)
+                            {
+                                continue;
+                            }
+
+                            lastSavedTime = savedTrade.Time;
+                            lastSavedMicro = savedTrade.MicroSeconds;
+                            break;
+                        }
+
+                        if (_tradeSaveInfo.Find(s => s.NameSecurity == nameSecurity) == null)
+                        {
+                            TradeSaveInfo tradeInfo = new TradeSaveInfo();
+                            tradeInfo.NameSecurity = nameSecurity;
+                            tradeInfo.LastSaveObjectTime = lastSavedTime;
+                            tradeInfo.LastSaveMicroSeconds = lastSavedMicro;
+                            _tradeSaveInfo.Add(tradeInfo);
+                        }
                     }
                     catch (Exception)
                     {
@@ -305,15 +375,9 @@ namespace OsEngine.Market.Servers
 
                     if (newList.Count == 0)
                     {
+                        // the watermark above is seeded, the saver must be able to append to this file
+                        reader.Close();
                         continue;
-                    }
-
-                    if (_tradeSaveInfo.Find(s => s.NameSecurity == newList[0].SecurityNameCode) == null)
-                    {
-                        TradeSaveInfo tradeInfo = new TradeSaveInfo();
-                        tradeInfo.NameSecurity = newList[0].SecurityNameCode;
-                        tradeInfo.LastSaveIndex = newList.Count;
-                        _tradeSaveInfo.Add(tradeInfo);
                     }
 
                     if (allTrades == null)
@@ -386,6 +450,11 @@ namespace OsEngine.Market.Servers
         /// last save time
         /// </summary>
         public DateTime LastSaveObjectTime;
+
+        /// <summary>
+        /// microseconds inside the last saved line, keeps the watermark monotone within one second
+        /// </summary>
+        public int LastSaveMicroSeconds;
 
         /// <summary>
         /// the last trade Id we saved

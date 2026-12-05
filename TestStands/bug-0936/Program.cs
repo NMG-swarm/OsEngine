@@ -31,10 +31,12 @@ namespace Bug0936TickSaverUnits
         static readonly Stopwatch Clock = Stopwatch.StartNew();
         static long PeakWorkingSet;
         static volatile bool MemAbort;
+        static string Profile = "red";
 
         [STAThread]
         static int Main(string[] args)
         {
+            Profile = args.Length > 0 && args[0] == "green" ? "green" : "red";
             string resultPath = args.Length > 1 ? args[1] : Path.Combine(AppContext.BaseDirectory, "result-main.json");
             try
             {
@@ -96,7 +98,7 @@ namespace Bug0936TickSaverUnits
             }
 
             StringBuilder sb = new StringBuilder();
-            sb.Append("{\"profile\":\"red\",\"peak_working_set_mb\":" + (PeakWorkingSet / 1048576)
+            sb.Append("{\"profile\":\"" + Profile + "\",\"peak_working_set_mb\":" + (PeakWorkingSet / 1048576)
                 + ",\"wall_s\":" + (int)Clock.Elapsed.TotalSeconds + ",\"cases\":{");
             bool first = true;
             foreach (Case c in cases)
@@ -625,6 +627,18 @@ namespace Bug0936TickSaverUnits
             {
                 cnt = c.ErrorCount;
                 aoore = c.Errors.FirstOrDefault(m => m.Contains("ArgumentOutOfRangeException"));
+            }
+            if (Profile == "green")
+            { // README GREEN oracle: the hammer ran and the fixed saver logged no error events at all
+                long swaps = 0;
+                foreach (string o in c.Obs)
+                {
+                    if (o.StartsWith("swaps=")) swaps = long.Parse(o.Substring(6), CultureInfo.InvariantCulture);
+                }
+                c.Obs.Add("errors=" + cnt + " swaps=" + swaps);
+                if (swaps > 0 && cnt == 0) Verdict(c, "PASS", "hammer ran, zero error events");
+                else Verdict(c, "FAIL", "errors=" + cnt + " swaps=" + swaps + " aoore=" + (aoore == null ? "none" : "present"));
+                return;
             }
             if (aoore == null)
             {
