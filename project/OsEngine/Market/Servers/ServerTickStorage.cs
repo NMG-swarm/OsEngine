@@ -180,7 +180,6 @@ namespace OsEngine.Market.Servers
                         int start = 0;
                         if (savedTime != DateTime.MinValue)
                         {
-                            start = trades.Count - 1;
                             for (int j = trades.Count - 2; j >= 0; j--)
                             {
                                 if (trades[j].Time < savedTime
