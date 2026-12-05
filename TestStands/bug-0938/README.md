@@ -17,11 +17,13 @@ sites `LoadTableFromFile`/`SaveTableToFile` and the TF-load catch are deliberate
 
 ## What is pinned
 
-RED base: `3a0090d755d42001702a37867c45cb951e5c3667` (origin/master tip at RED time; the file has no
-commits between it and current master). Branch `fix/bug-0938` in worktree `wt-bug-0938-red` carries
+RED base: `35a89cdccbb2a22e6d5ec05e7c553fac1204868c` (origin/master tip at RED time; re-pinned from
+the stale `3a0090d75` after master moved — the target file blob is identical on both). Branch
+`fix/bug-0938` in worktree `wt-bug-0938-red` carries
 tests under `TestStands/bug-0938/` only; the engine-gate proves `project/` equals the RED base on
 every red run. RED-PIN.txt: sha256 of the freshly built OsEngine.dll (vendor-gated against the
-tracked blob); immutable frozen copy outside engine slots: `redpin/OsEngine.dll`. Every red run
+tracked blob; pinned sha `7234e2b1b5091846da64e03323d96c36e65902d1733680a73fe858d7a83d2357`);
+immutable frozen copy outside engine slots: `redpin/OsEngine.dll`. Every red run
 re-builds, requires rebuild sha == redpin sha, and runs the harness against the redpin bytes.
 
 ## Matrix (assertions always encode the POST-FIX expectation; normalized facts -> MATRIX_SHA256)

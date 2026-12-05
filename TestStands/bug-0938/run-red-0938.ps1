@@ -1,14 +1,14 @@
 # bug-0938 - RED-pinning script for OptimizerDataStorage config-path units (canon: run-red-0928.ps1).
 # Local file, never goes to PR. ASCII-only on purpose (PS 5.1 + -File without BOM).
 # Worktree slot wt-bug-0938-red under Artifacts\Worktrees holds branch fix/bug-0938 (tests-only
-# commits); the engine-gate below proves project/ equals the RED base 3a0090d on every red run.
+# commits); the engine-gate below proves project/ equals the RED base (origin/master tip) on every run.
 # RED runs against the immutable dll copy under .\redpin (frozen on first run, sha-gated against
 # every rebuild and against the harness app dir).
 # usage:
 #   RED:    powershell -File run-red-0938.ps1                                        # V1-V5 vs redpin
 #   GREEN:  powershell -File run-red-0938.ps1 -Profile green -Revision fix/bug-0938  # code stage only
 param(
-    [string]$Revision = '3a0090d755d42001702a37867c45cb951e5c3667',
+    [string]$Revision = '35a89cdccbb2a22e6d5ec05e7c553fac1204868c',
     [string]$Worktree = 'C:\Users\Worker\source\repos\nmg\NMG.App\bin\Debug\Deploy\dcc52e861654429a967857c25969a179\App\Fixer\Artifacts\Worktrees\wt-bug-0938-red',
     [string]$Profile = 'red',
     [string]$OutLog = ''
@@ -89,7 +89,7 @@ if ($Profile -eq 'red') {
         New-Item -ItemType Directory -Force -Path $redDir | Out-Null
         Copy-Item $built $redDll
         $info = @(
-            "bug-0938 RED pin, built from $Revision (branch fix/bug-0938 @ origin/master tip 3a0090d75, tests-only)",
+            "bug-0938 RED pin, built from $Revision (origin/master tip; branch fix/bug-0938 = tip merge + tests-only)",
             'built with -p:IncludeSourceRevisionInInformationalVersion=false -p:_TargetAssemblyProjectName=OsEngine: same bytes rebuild from any commit on the branch',
             "OsEngine.dll sha256=$($builtHash.ToLower())",
             "built with --no-incremental in wt-bug-0938-red, vendor-gate passed (blob $($blobHash.ToLower()))",
