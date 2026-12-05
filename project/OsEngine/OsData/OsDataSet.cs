@@ -1938,6 +1938,7 @@ namespace OsEngine.OsData
                 if (DataPies[i].CountTriesToLoadSet >= 3 &&
                     i + 1 != DataPies.Count)
                 {
+                    WarnPieAbandoned(DataPies[i]);
                     continue;
                 }
 
@@ -1945,12 +1946,21 @@ namespace OsEngine.OsData
                    i + 1 == DataPies.Count &&
                    param.NeedToUpdate == false)
                 {
+                    WarnPieAbandoned(DataPies[i]);
                     continue;
                 }
 
                 if (param.Regime == DataSetState.Off)
                 {
                     return;
+                }
+
+                // A pie rejected by today's tail probe burns its try without a new request.
+                if (DataPies[i].Status != DataPieStatus.Load &&
+                    DataPies[i].LastTailProbeDate == DateTime.Today)
+                {
+                    DataPies[i].CountTriesToLoadSet = DataPies[i].CountTriesToLoadSet + 1;
+                    continue;
                 }
 
                 DataPies[i].CountTriesToLoadSet = DataPies[i].CountTriesToLoadSet + 1;
@@ -1971,6 +1981,33 @@ namespace OsEngine.OsData
 
             SaveCandleDataExitFile(DataPies);
         }
+
+        // Give-up is announced once per pie so every Process cycle after the budget does not re-warn.
+        private void WarnPieAbandoned(DataPie pie)
+        {
+            if (pie.Status == DataPieStatus.Load || pie.TailGiveUpWarned)
+            {
+                return;
+            }
+
+            pie.TailGiveUpWarned = true;
+
+            string id = SecId;
+            if (id == null || id == "")
+            {
+                id = SecName;
+            }
+
+            SendNewLogMessage("Candles load abandoned after " + pie.CountTriesToLoadSet + " tries. sec: " + id + " " + SecName +
+                " , tf: " + TimeFrame + " , start: " + pie.Start.ToShortDateString() + " , end: " + pie.End.ToString() +
+                " , last data: " + pie.FilterEnd.ToString(), LogMessageType.Warning);
+        }
+
+        // Tail gap up to this many days is a normal weekend or holiday break and needs no probe.
+        private const int TailGapToleranceDays = 4;
+
+        // A null tail probe is a transport failure; the next actual probe waits out this cooldown.
+        private const int TailProbeNullCooldownMinutes = 10;
 
         private void LoadCandleDataPieFromServer(DataPie pie, IServer server)
         {
@@ -2015,6 +2052,78 @@ namespace OsEngine.OsData
     " , start: " + pie.Start.ToShortDateString() + " , end: " + pie.End.ToString(), LogMessageType.System);
 
                 return;
+            }
+
+            // One max-scan before any write: response order is not assumed, zero in-window hits means no data for this pie.
+            int writtenCount = 0;
+            DateTime lastStart = DateTime.MinValue;
+            for (int i = 0; i < candles.Count; i++)
+            {
+                if (candles[i].TimeStart >= pie.Start && candles[i].TimeStart <= realEnd)
+                {
+                    writtenCount++;
+                    if (candles[i].TimeStart > lastStart)
+                    {
+                        lastStart = candles[i].TimeStart;
+                    }
+                }
+            }
+
+            if (writtenCount == 0)
+            {
+                SendNewLogMessage("Error. No candles. sec: " + id + " " + SecName + " , tf: " + TimeFrame +
+    " , start: " + pie.Start.ToShortDateString() + " , end: " + pie.End.ToString(), LogMessageType.System);
+
+                return;
+            }
+
+            // A tail short of realEnd is accepted only after a probe proves the gap holds no data.
+            if (lastStart.AddDays(TailGapToleranceDays) < realEnd)
+            {
+                if (pie.LastProbeNullAt != DateTime.MinValue &&
+                    DateTime.Now - pie.LastProbeNullAt < TimeSpan.FromMinutes(TailProbeNullCooldownMinutes))
+                {
+                    pie.CountTriesToLoadSet = pie.CountTriesToLoadSet - 1;
+                    return;
+                }
+
+                if (pie.LastTailProbeDate == DateTime.Today)
+                {
+                    return;
+                }
+
+                pie.LastTailProbeDate = DateTime.Today;
+
+                List<Candle> probe =
+                    server.GetCandleDataToSecurity(
+                        id, SecClass, timeFrameBuilder,
+                        lastStart + timeFrameBuilder.TimeFrameTimeSpan, realEnd,
+                        lastStart + timeFrameBuilder.TimeFrameTimeSpan, false);
+
+                // A null answer is transport failure: the calendar cooldown must not start and the try is refunded.
+                if (probe == null)
+                {
+                    pie.LastProbeNullAt = DateTime.Now;
+                    pie.LastTailProbeDate = DateTime.MinValue;
+                    pie.CountTriesToLoadSet = pie.CountTriesToLoadSet - 1;
+                    SendNewLogMessage("Tail probe failed (null answer). sec: " + id + " " + SecName + " , tf: " + TimeFrame +
+                        " , start: " + lastStart.ToString() + " , end: " + realEnd.ToString(), LogMessageType.System);
+
+                    return;
+                }
+
+                if (probe.Count > 0)
+                {
+                    if (pie.LastTailWarningDate != DateTime.Today)
+                    {
+                        pie.LastTailWarningDate = DateTime.Today;
+                        SendNewLogMessage("Candles incomplete (tail gap). sec: " + id + " " + SecName + " , tf: " + TimeFrame +
+                            " , last candle: " + lastStart.ToString() + " , expected end: " + realEnd.ToString() +
+                            " , try: " + pie.CountTriesToLoadSet.ToString() + "/3", LogMessageType.Warning);
+                    }
+
+                    return;
+                }
             }
 
             pie.FilterEnd = realEnd;
@@ -3863,6 +3972,18 @@ namespace OsEngine.OsData
         public DataPieStatus Status;
 
         public int ObjectCount;
+
+        // Tail-probe bookkeeping is runtime-only and never enters Settings_.
+        public DateTime LastTailProbeDate;
+
+        // A confirmed tail gap is warned once per calendar day.
+        public DateTime LastTailWarningDate;
+
+        // Actual null tail probe; MinValue means no null is recorded.
+        public DateTime LastProbeNullAt;
+
+        // The give-up warning is spoken once per pie.
+        public bool TailGiveUpWarned;
 
         public string TempFileName
         {
