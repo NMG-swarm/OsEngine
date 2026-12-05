@@ -1,0 +1,30 @@
+bug-0882 RED matrix pin (pinned on base, before any prod code; canonical runs runA+runB identical)
+base_commit=35a89cdccbb2a22e6d5ec05e7c553fac1204868c (origin/master tip at pin time)
+redpin_dll_sha256=c1ed082f4e081965bdf9aa56be69baba9ba43ee6c5498a2b2dbf23b02b27395a
+vendor_blob_dll_sha256=fb9f69c64d1ebc20392de8a06df1073f8bc9142c3afcbdce17c4f475ed441ce3
+matrix_sha256=0e49c6624d4cebb4d66108d0f798e035420948177728baf7ed5a9435375f61a7
+note: row PASS here means the predicted DEFECT FACT holds on base (RED-pinning semantics);
+note: green session (fix applied) expects inverted facts: guard clamps, no 2^96 assignments, R4 snapshot drift only where declared
+statuses=
+T0=PASS,R1-C=PASS,R1-Cb=PASS,R2-Ja=PASS,R2-Jv=PASS,R2-Jb=PASS,R3-O=PASS,R3-R=PASS,R4-CTL=PASS
+row_facts=
+R1-C=AxisViewChanged-handler=True + direct ResizeYAxis, sentinel leak both passes
+R1-Cb=inverted leak persisted=True; ordered 2^96/100 leak persists; crash channels silent headless (ChartControl.Paint not visible in WinForms.DataVisualization 1.10.0; X2 cast skipped on base)
+R2-Ja=equity :1508/:1531 assign 2^96, zero inline Error, OverflowException at Axis.FillLabels on recast
+R2-Jv=volume site :1995 assigns 2^96, zero Error; AxisY2 disabled at :1938 so recalc throw is latent
+R2-Jb=dd site :2264 assigns -8.319e28, one :2316 noise Error, OverflowException at Axis.FillLabels
+R3-O=OptimizerUi :4491 bounds 0/7.922816251426434E+28, OverflowException at Axis.RoundedValues despite SuppressExceptions
+R3-R=OptimizerReportUi :1304 bounds 0/7.922816251426434E+28, OverflowException at Axis.RoundedValues
+canon=
+CANON R4-EQ2A:0 min=-17.5 max=367.5 interval=0
+CANON R4-EQ2A:1 min=92.5 max=257.5 interval=0 errors=0
+CANON R4-EQ4A:0 min=-30 max=630 interval=0
+CANON R4-EQ4A:1 min=37.5 max=312.5 interval=0
+CANON R4-EQ4A:2 min=37.5 max=312.5 interval=0
+CANON R4-EQ4A:3 min=142.5 max=307.5 interval=0 errors=0
+CANON R4-VOL min=450 max=1050 interval=62.5 errors=0
+CANON R4-DD0 min=-210 max=10 interval=0
+CANON R4-DD1 min=-41.916168 max=1.996008 interval=0 errors=0
+CANON R4-O min=0 max=1 interval=0 errors=0
+CANON R4-OREP min=0 max=1 interval=0 errors=0
+CANON R4-CLUSTER min=100 max=110 interval=0

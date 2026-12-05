@@ -1,0 +1,6 @@
+bug-0882 RED pin, built from 35a89cdccbb2a22e6d5ec05e7c553fac1204868c (branch fix/bug-0882 @ origin/master tip)
+built with -p:IncludeSourceRevisionInInformationalVersion=false: same bytes rebuild from any commit on the branch
+OsEngine.dll sha256=c1ed082f4e081965bdf9aa56be69baba9ba43ee6c5498a2b2dbf23b02b27395a
+built with --no-incremental in wt-bug-0882-fix, vendor-gate passed (blob fb9f69c64d1ebc20392de8a06df1073f8bc9142c3afcbdce17c4f475ed441ce3)
+created 2026-12-05 16:34
+run-red-0882.ps1: rebuild sha must equal this pin; harness runs against this file only
