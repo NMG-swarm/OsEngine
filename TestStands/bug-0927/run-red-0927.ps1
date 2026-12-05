@@ -48,6 +48,9 @@ $proj = Join-Path $Worktree 'project\OsEngine\OsEngine.csproj'
 $engineBin = Join-Path $Worktree 'project\OsEngine\bin\Debug'
 $built = Join-Path $engineBin 'OsEngine.dll'
 if (Test-Path $built) { Remove-Item $built -Force }
+# stale generated AssemblyInfo in obj (e.g. one with an embedded VCS revision) leaks into wpftmp builds; obj is untracked
+Get-ChildItem (Join-Path $Worktree 'project\OsEngine') -Filter '*_wpftmp.csproj' -File -ErrorAction SilentlyContinue | Remove-Item -Force
+Remove-Item (Join-Path $Worktree 'project\OsEngine\obj') -Recurse -Force -ErrorAction SilentlyContinue
 dotnet build $proj -c Debug --no-incremental -p:UseSharedCompilation=false --nodeReuse:false -p:IncludeSourceRevisionInInformationalVersion=false -v m 2>&1 | ForEach-Object { Log "[build] $_" }
 if ($LASTEXITCODE -ne 0) { throw "engine build RC=$LASTEXITCODE" }
 if (-not (Test-Path $built)) { throw "built dll absent" }
