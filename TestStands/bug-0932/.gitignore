@@ -1,0 +1,6 @@
+bin/
+obj/
+*.dll
+red-b0932-*
+green-b0932-*
+runner-console-*

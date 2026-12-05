@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- bug-0932 (BUG-0933-analog for the binary depth loader) unit tests: TesterServer.ReadFile
+       (TesterServer.cs, catch :5788-5791 at tip 35a89cd) silently swallows QScalp depth parse
+       failures; TZ U1 adds one Error log line before the unchanged return.
+       TZ v1 + delta v2 approved by the reviewer without a new round (Prorab go-ahead 05.12.2026).
+       Canon: run-red-0895/0933 pipeline - engine assembly pinned via -p:EngineProject so the
+       exact base sourceset (tip 35a89cd) is compiled; UO TesterServer + reflection loader call
+       + LogMessageEvent sink of (text, type) pairs.
+       T1 RED core (1 Error line) / T2 valid-only BC / T3 double-call upper edge (2 lines) /
+       T4 text + locked-file scope boundaries.
+       Exit: 0 = all checks pass (GREEN leg), 1 = any FAIL (RED leg on base, by design). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>Bug0932TesterDepthRejectUnits</AssemblyName>
+    <RootNamespace>Bug0932TesterDepthRejectUnits</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <EngineProject Condition="'$(EngineProject)' == ''">$(MSBuildThisFileDirectory)..\..\project\OsEngine\OsEngine.csproj</EngineProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(EngineProject)" />
+  </ItemGroup>
+</Project>
