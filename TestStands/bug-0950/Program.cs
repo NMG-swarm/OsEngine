@@ -90,6 +90,7 @@ namespace Bug0950RedStand
                 RunT2();
                 RunT3();
                 RunT4();
+                RunT4b();
                 RunT5();
             }
             catch (Exception error)
@@ -157,6 +158,58 @@ namespace Bug0950RedStand
                 "130-line file + trailing blank line loads with TimeEnd of line 130 (pin=RED silent-reject)",
                 "SYM_t4_trailing", "t4_trailing.csv",
                 CandleTime(129, 1));
+        }
+
+        // T4b corner: exactly 124 candle lines + trailing blank. The step loop consumes lines 105-124 and stops
+        // mid-file with the blank line pending (not EOF), so a conditional rewind never fires; the blank-filtered
+        // last-line scan then yields null. The base threw on "" (silent reject); a conditional fix accepts with MinValue.
+        private static void RunT4b()
+        {
+            string folder = Path.Combine(_scratch, "Set_b0950", "SYM_t4b_124", "Candle");
+            string fileName = "t4b_124_blank.csv";
+            DateTime expectedEnd = CandleTime(123, 1);
+            Outcome outcome = RunLoad(folder);
+
+            if (outcome.Threw)
+            {
+                Report("T4b", "124-line file + trailing blank loads with TimeEnd of line 124 (pin=124 corner)", false,
+                    "THROW-SHAPE: " + outcome.ThrowText);
+                return;
+            }
+
+            int errors = CountType(outcome, LogMessageType.Error);
+            bool greenShape = outcome.SecurityNames.Count == 1
+                && outcome.SecurityNames[0] == fileName
+                && outcome.TesterCount == 1
+                && outcome.TimeEnd == expectedEnd
+                && outcome.Lines.Count == 0
+                && errors == 0;
+
+            if (greenShape)
+            {
+                Report("T4b", "124-line file + trailing blank loads with TimeEnd of line 124 (pin=124 corner)", true,
+                    "papers=1 timeEnd=" + Fmt(expectedEnd) + " lines=0");
+                return;
+            }
+
+            if (outcome.SecurityNames.Count == 1
+                && outcome.TesterCount == 1
+                && outcome.TimeEnd == DateTime.MinValue
+                && outcome.Lines.Count == 0
+                && errors == 0)
+            {
+                Report("T4b", "124-line file + trailing blank loads with TimeEnd of line 124 (pin=124 corner)", false,
+                    "MINVALUE-ACCEPT corner reproduced: blank-filtered scan yielded null last line, the conditional fix"
+                    + " accepted silently with TimeEnd=0001-01-01 00:00:00 and 0 log lines"
+                    + " | GREEN expects 1 paper " + fileName + ", timeEnd=" + Fmt(expectedEnd) + ", 0 lines");
+                return;
+            }
+
+            Report("T4b", "124-line file + trailing blank loads with TimeEnd of line 124 (pin=124 corner)", false,
+                "UNEXPECTED-SHAPE: papers=" + outcome.SecurityNames.Count + " testerCount=" + outcome.TesterCount
+                + " lines=" + outcome.Lines.Count + " errors=" + errors
+                + " timeEnd=" + Fmt(outcome.TimeEnd)
+                + (outcome.Lines.Count > 0 ? " first=" + Flatten(outcome.Lines[0].Text) : ""));
         }
 
         // T5 RED (U2): a rejected file must be visible as exactly one Error line naming the file.
@@ -372,6 +425,7 @@ namespace Bug0950RedStand
             SeedCandleFolder(set, "SYM_t3_l24", "t3_l24.csv", Lines(24, 10), false);
             SeedCandleFolder(set, "SYM_t3_l100", "t3_l100.csv", Lines(100, 1), false);
             SeedCandleFolder(set, "SYM_t4_trailing", "t4_trailing.csv", Lines(130, 1), true);
+            SeedCandleFolder(set, "SYM_t4b_124", "t4b_124_blank.csv", Lines(124, 1), true);
 
             string garbage = Path.Combine(set, "SYM_t5_garbage", "Candle");
             Directory.CreateDirectory(garbage);
