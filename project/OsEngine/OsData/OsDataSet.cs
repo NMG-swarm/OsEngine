@@ -1955,11 +1955,10 @@ namespace OsEngine.OsData
                     return;
                 }
 
-                // A pie rejected by today's tail probe burns its try without a new request.
+                // Skipping on the cooldown returns the try: the budget tracks actual attempts, the cooldown caps them to one per day.
                 if (DataPies[i].Status != DataPieStatus.Load &&
                     DataPies[i].LastTailProbeDate == DateTime.Today)
                 {
-                    DataPies[i].CountTriesToLoadSet = DataPies[i].CountTriesToLoadSet + 1;
                     continue;
                 }
 
@@ -2109,9 +2108,12 @@ namespace OsEngine.OsData
                     pie.LastProbeNullAt = DateTime.Now;
                     pie.LastTailProbeDate = DateTime.MinValue;
                     pie.CountTriesToLoadSet = pie.CountTriesToLoadSet - 1;
+                    // The log file reader drops records with embedded newlines or extra semicolons, so the reason is flattened.
+                    string reason = error.ToString().Replace("\r\n", " | ").Replace("\n", " | ")
+                        .Replace("\r", " | ").Replace(";", ",");
                     SendNewLogMessage("Tail probe failed (exception). sec: " + id + " " + SecName + " , tf: " + TimeFrame +
                         " , start: " + lastStart.ToString() + " , end: " + realEnd.ToString() +
-                        " , reason: " + error.Message, LogMessageType.System);
+                        " , reason: " + reason, LogMessageType.System);
 
                     return;
                 }
