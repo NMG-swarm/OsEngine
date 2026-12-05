@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- bug-0913 (BUG-0921) unit tests: OsData tail-completeness gate for Tick and MarketDepth-History loaders (RED stage).
+       Canon: TestStands/bug-0905/Bug0905OsDataTailGateUnits.csproj (console net10.0-windows, Reference to OsEngine.dll).
+       Default HintPath is the repo-tracked vendor dll; run-red-0921.ps1 always overrides
+       OsEngineDll with the freshly built pinned dll from the RED-base worktree.
+       Harness path per TZ v2: real SecurityTfLoader (Tick 3-day pie; MarketDepth History 10-day pie) driven
+       through public Process(IServer, SettingsToLoadSecurity); FakeServer : IServer scripts main/tail-probe
+       answers and counts every call; logs captured via the public NewLogMessageEvent. T1 (RED) =
+       R1(A1 tick truncation+budget) R2(A5 tick out-of-window) R3(A7 md truncation+budget) R4(A10 md garbage
+       names) must fail on the RED base; guards G1(tick full) G2(md full) G3(tick empty main) must pass there.
+       A13/A14/A15 and the K null-cooldown wording live in the sibling Bug0921FieldsFlags compile-RED project
+       because the 0905 runtime fields and DataPie.LastProbeNullAt are absent on the RED base.
+       Green mode holds the T2/T3 oracle (A1-A15 + K) and is run only against the fixed build.
+       Local corpus, never goes to PR.
+       Exit: 0 = expected matrix for the active mode confirmed, 1 = mismatch, 3 = harness error. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>Bug0921TickMdTailUnits</AssemblyName>
+    <RootNamespace>Bug0921TickMdTailUnits</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <OsEngineDll Condition="'$(OsEngineDll)' == ''">..\..\project\OsEngine\bin\Debug\OsEngine.dll</OsEngineDll>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="OsEngine">
+      <HintPath>$(OsEngineDll)</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>

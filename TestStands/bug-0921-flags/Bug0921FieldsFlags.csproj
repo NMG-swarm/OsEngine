@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- bug-0913 (BUG-0921) compile-RED carrier (canon: TestStands/Bug0904Flags from bug-0904).
+       The A13 wording, A14/A15 (review-20261205-005 R2) and Foreman decision K are phrased over
+       runtime fields that do not exist on the RED base 3a0090d75: DataPie.LastTailProbeDate,
+       DataPie.LastTailWarningDate, DataPie.TailGiveUpWarned (introduced by 0905 F2/F4/F5) and
+       DataPie.LastProbeNullAt (decision K, 10-minute null-probe cooldown). On the base this project
+       fails to compile with CS1061 per referenced member - that failure is the RED evidence.
+       After 0905 merges and this fix lands, the project must compile and the runtime shape checks
+       below must pass (defaults, non-persistence through the Settings_ file).
+       Run-red mode asserts: dotnet build exits non-zero, every error is CS1061 and each of the four
+       member names appears. Run-green mode: build succeeds, then this exe runs the shape checks.
+       Local corpus, never goes to PR. Exit: 0 = shape checks pass, 1 = mismatch, 3 = harness error. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>Bug0921FieldsFlags</AssemblyName>
+    <RootNamespace>Bug0921FieldsFlags</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <OsEngineDll Condition="'$(OsEngineDll)' == ''">..\..\project\OsEngine\bin\Debug\OsEngine.dll</OsEngineDll>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="OsEngine">
+      <HintPath>$(OsEngineDll)</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>
