@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- bug-0927 (BUG-0927) unit tests: AServer _allTrades trim off-by-one (RED stage).
+       Canon: TestStands/bug-0921 (run-red script), Bug0909TradesGateUnits (csproj shape).
+       Default HintPath is the repo-tracked vendor dll; run-red-0927.ps1 always overrides
+       OsEngineDll with the immutable RED-pinned dll (sha pinned in RED-PIN.txt, vendor-gated).
+       Harness path per TZ + odB approve: штатный entry TestServer : AServer + stub
+       IServerRealization, 150+50 paced ticks through NewTradesEvent; no GetUninitializedObject
+       (fallback stays documented in the card: prefill _allTrades >100 and/or reflection call
+       of ServerRealization_NewTradesEvent; body never replaced).
+       T1/T2 RED on origin/master @3a0090d; P0/L1/T4/T5 lock-in guards; T6 GREEN-only.
+       Exit: 0 = expected matrix for the active mode confirmed, 1 = mismatch, 3 = harness error. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>Bug0927TradeTrimUnits</AssemblyName>
+    <RootNamespace>Bug0927TradeTrimUnits</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <OsEngineDll Condition="'$(OsEngineDll)' == ''">..\..\project\OsEngine\bin\Debug\OsEngine.dll</OsEngineDll>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="OsEngine">
+      <HintPath>$(OsEngineDll)</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>

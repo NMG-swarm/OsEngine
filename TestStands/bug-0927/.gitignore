@@ -1,0 +1,5 @@
+bin/
+obj/
+red-b0927-units-*.txt
+green-b0927-units-*.txt
+result.json
