@@ -270,11 +270,13 @@ namespace Bug0930Red
             return "positive source pin: 'TryStartTradeBeep(' present in MyTradesBeepThread body";
         }
 
-        // P0.3: positive source pin of release-before-journal inside the catch around Thread.Start.
+        // P0.3: positive source pin. The Start catch releases the gate then delegates to the
+        // reporting helper; the helper itself must contain the journal try/catch fallback.
         private static string TestReleaseBeforeJournalPin()
         {
+            string source = ReadAserverSource();
             string body = ExtractMethodBody(
-                ReadAserverSource(), "private static void TryStartTradeBeep()");
+                source, "private static void TryStartTradeBeep()");
             int catchAt = body.IndexOf("catch", StringComparison.Ordinal);
             if (catchAt < 0)
             {
@@ -308,14 +310,27 @@ namespace Bug0930Red
 
             string block = body.Substring(open, end - open);
             int release = block.IndexOf("Interlocked.Exchange(ref _tradeBeepInFlight, 0)", StringComparison.Ordinal);
-            int journal = block.IndexOf("SendNewLogMessage", StringComparison.Ordinal);
-            if (release < 0 || journal < 0 || release >= journal)
+            int report = block.IndexOf("ReportTradeBeepError(", StringComparison.Ordinal);
+            if (release < 0 || report < 0 || release >= report)
             {
-                throw new TestFail("gate release must precede the journal write in the Start catch, release=" +
-                    release + " journal=" + journal);
+                throw new TestFail("Start catch must release the gate then delegate to ReportTradeBeepError, release=" +
+                    release + " report=" + report);
             }
 
-            return "positive source pin: release precedes journal in the catch around Thread.Start";
+            string helper = ExtractMethodBody(
+                source, "private static void ReportTradeBeepError(Exception error)");
+            int tryAt = helper.IndexOf("try", StringComparison.Ordinal);
+            int journal = helper.IndexOf("SendNewLogMessage", StringComparison.Ordinal);
+            int logCatch = helper.IndexOf("catch", StringComparison.Ordinal);
+            int trace = helper.IndexOf("Trace.WriteLine", StringComparison.Ordinal);
+            if (tryAt < 0 || journal < 0 || logCatch < 0 || trace < 0 ||
+                !(tryAt < journal && journal < logCatch && logCatch < trace))
+            {
+                throw new TestFail("ReportTradeBeepError must wrap the journal in try and fall back to Trace.WriteLine, try=" +
+                    tryAt + " journal=" + journal + " catch=" + logCatch + " trace=" + trace);
+            }
+
+            return "positive source pin: Start catch releases gate then delegates to ReportTradeBeepError, helper journals inside try/catch with Trace.WriteLine";
         }
 
         private static string RunTest(string name, Func<string> body)
