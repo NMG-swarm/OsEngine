@@ -7,3 +7,5 @@ Logs/
 result*.json
 RED-PIN.txt
 GREEN-PIN.txt
+ctl/
+ctl-b0936-*.txt

@@ -82,7 +82,8 @@ Log "== 1. worktree @ fix/bug-0936, engine code must equal $Revision =="
 if (-not (Test-Path (Join-Path $Worktree '.git'))) { throw "worktree missing: $Worktree" }
 $prevEap = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
-git -C $Worktree restore . 2>&1 | Out-Null
+# scope the cleanup to project/: tracked TestStands sources must survive a runner rerun
+git -C $Worktree restore project/ 2>&1 | Out-Null
 $ErrorActionPreference = $prevEap
 $wtBranch = (git -C $Worktree rev-parse --abbrev-ref HEAD).Trim()
 if ($wtBranch -ne 'fix/bug-0936') { throw "worktree branch $wtBranch != fix/bug-0936" }
@@ -156,10 +157,10 @@ $pinRef = (Get-FileHash $pinnedDll -Algorithm SHA256).Hash
 if ($hbHash -ne $pinRef) { throw "sha-gate: harness OsEngine.dll ($hbHash) != pinned ($pinRef)" }
 Log "HARNESS_OSENGINE_SHA256=$($hbHash.ToLower()) gate=ok"
 
-Log "== 5. run matrix A,B,C,R7,R8,D,E,X,B1 + guards G1,G2 (profile=$Profile, runs=$Runs) =="
+Log "== 5. run matrix A,B,C,R7,R8,D,E,X,B1 + guards G1,G2 + gap cases U2,W,OOO,CTOR (profile=$Profile, runs=$Runs) =="
 $expect = $null
-if ($Profile -eq 'red')   { $expect = @{A='FAIL';B='FAIL';C='FAIL';R7='FAIL';R8='FAIL';D='FAIL';E='FAIL';X='FAIL';G1='PASS';G2='PASS';B1='PASS'} }
-if ($Profile -eq 'green') { $expect = @{A='PASS';B='PASS';C='PASS';R7='PASS';R8='PASS';D='PASS';E='PASS';X='PASS';G1='PASS';G2='PASS';B1='PASS'} }
+if ($Profile -eq 'red')   { $expect = @{A='FAIL';B='FAIL';C='FAIL';R7='FAIL';R8='FAIL';D='FAIL';E='FAIL';X='FAIL';G1='PASS';G2='PASS';B1='PASS';U2='FAIL';W='FAIL';OOO='FAIL';CTOR='FAIL'} }
+if ($Profile -eq 'green') { $expect = @{A='PASS';B='PASS';C='PASS';R7='PASS';R8='PASS';D='PASS';E='PASS';X='PASS';G1='PASS';G2='PASS';B1='PASS';U2='PASS';W='PASS';OOO='PASS';CTOR='PASS'} }
 
 $matrixShas = @()
 for ($run = 1; $run -le $Runs; $run++) {
@@ -170,7 +171,7 @@ for ($run = 1; $run -le $Runs; $run++) {
     foreach ($l in $main.Lines) {
         if ($l -match '^ROW [A-Z0-9]+ (PASS|FAIL|ERROR) ') { $rows += $l }
     }
-    if ($rows.Count -ne 11) { throw "matrix run $run has $($rows.Count) rows, expected 11" }
+    if ($rows.Count -ne 15) { throw "matrix run $run has $($rows.Count) rows, expected 15" }
     $mismatch = @()
     foreach ($r in $rows) {
         $parts = $r.Split(' ')

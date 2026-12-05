@@ -78,6 +78,10 @@ namespace Bug0936TickSaverUnits
                 new Case("G1", 50), // guard: no trim, 3 cycles, each line exactly once, hold-back kept
                 new Case("G2", 24), // guard: microsecond generator across seed monotone by 10
                 new Case("B1", 64), // regression anchor: hold-back inside the watermark second must be written later
+                new Case("U2", 40), // gap U2-SEED: raw IQFeed line, same-Time tie, future watermark freezes appends
+                new Case("W", 40), // gap WARN: watermark ahead of stuck memory -> one Warning per cycle
+                new Case("OOO", 40), // gap OOO-C: older-than-watermark memory must never be appended
+                new Case("CTOR", 20), // gap CTOR-SMOKE: the constructor owns the save state before any injection
             };
             foreach (Case c in cases) c.Dir = Path.Combine(baseDir, "Data", c.Id + "Trades");
             foreach (Case c in cases)
@@ -158,6 +162,9 @@ namespace Bug0936TickSaverUnits
             public readonly List<string> Obs = new List<string>();
             public readonly List<string> Errors = new List<string>();
             public long ErrorCount;
+            public long WarnCount;
+            public long WarnWatermark;
+            public readonly List<string> Warns = new List<string>();
             public ServerTickStorage Storage;
             public Bug0936Host Host;
             public volatile bool StopX;
@@ -173,6 +180,7 @@ namespace Bug0936TickSaverUnits
 
         static void RunCase(Case c)
         {
+            if (c.Id == "CTOR") { CtorSmoke(c); return; }
             double t0 = 0;
             try
             {
@@ -201,11 +209,21 @@ namespace Bug0936TickSaverUnits
                 typeof(ServerTickStorage).GetEvent("LogMessageEvent").AddEventHandler(c.Storage,
                     new Action<string, LogMessageType>(delegate (string msg, LogMessageType tp)
                     {
-                        if (tp != LogMessageType.Error) return;
-                        lock (c.Errors)
+                        if (tp == LogMessageType.Error)
                         {
-                            c.ErrorCount++;
-                            if (c.Errors.Count < 40) c.Errors.Add(msg);
+                            lock (c.Errors)
+                            {
+                                c.ErrorCount++;
+                                if (c.Errors.Count < 40) c.Errors.Add(msg);
+                            }
+                            return;
+                        }
+                        if (tp != LogMessageType.Warning) return;
+                        lock (c.Warns)
+                        {
+                            c.WarnCount++;
+                            if (msg.Contains("watermark")) c.WarnWatermark++;
+                            if (c.Warns.Count < 40) c.Warns.Add(msg);
                         }
                     }));
 
@@ -244,6 +262,9 @@ namespace Bug0936TickSaverUnits
                     case "G2": sched = SetupG2(c, arr, preset, t0); break;
                     case "B1": sched = SetupB1(c, arr, t0); break;
                     case "X": sched = SetupX(c, arr, file, t0); break;
+                    case "U2": sched = SetupU2(c, arr, t0); break;
+                    case "W": sched = SetupOldMemory(c, arr, t0); break;
+                    case "OOO": sched = SetupOldMemory(c, arr, t0); break;
                     default: sched = new List<Sched>(); break;
                 }
 
@@ -280,6 +301,9 @@ namespace Bug0936TickSaverUnits
                     case "G1": EvalG1(c, file); break;
                     case "G2": EvalG2(c, file); break;
                     case "B1": EvalB1(c, file); break;
+                    case "U2": EvalU2(c, file); break;
+                    case "W": EvalW(c, file); break;
+                    case "OOO": EvalOoo(c, file); break;
                 }
             }
             catch (Exception e)
@@ -382,6 +406,46 @@ namespace Bug0936TickSaverUnits
                 case "G2": // 40 saved lines, last one has second=59
                 {
                     DateTime dt = new DateTime(2026, 12, 4, 10, 0, 59);
+                    using (StreamWriter w = new StreamWriter(file, false))
+                    {
+                        for (int i = 0; i < 40; i++)
+                        {
+                            Trade t = Mk(sym, dt.AddMinutes(i), i, 5);
+                            tail.Add(t);
+                            w.WriteLine(t.GetSaveString());
+                        }
+                    }
+                    break;
+                }
+                case "U2": // 5 normal + a raw IQFeed line (parser leaves micro=0) + a same-Time tie at 2030 + 5 normal tail
+                {
+                    DateTime dt = new DateTime(2026, 12, 1, 10, 0, 0);
+                    using (StreamWriter w = new StreamWriter(file, false))
+                    {
+                        for (int i = 0; i < 5; i++)
+                        {
+                            Trade t = Mk(sym, dt.AddMinutes(i), i, 5);
+                            tail.Add(t);
+                            w.WriteLine(t.GetSaveString());
+                        }
+                        w.WriteLine("20261203,101500,100050.5,100,101,C");
+                        DateTime tie = new DateTime(2030, 6, 1);
+                        w.WriteLine(Mk(sym, tie, 5, 100).GetSaveString());
+                        w.WriteLine(Mk(sym, tie, 6, 200).GetSaveString());
+                        DateTime tailDt = new DateTime(2026, 12, 2, 10, 0, 0);
+                        for (int i = 7; i < 12; i++)
+                        {
+                            Trade t = Mk(sym, tailDt.AddMinutes(i - 7), i, 5);
+                            tail.Add(t);
+                            w.WriteLine(t.GetSaveString());
+                        }
+                    }
+                    break;
+                }
+                case "W":
+                case "OOO": // 40 ascending lines inside the window -> watermark 2026-12-01 10:39:00 micro=5
+                {
+                    DateTime dt = new DateTime(2026, 12, 1, 10, 0, 0);
                     using (StreamWriter w = new StreamWriter(file, false))
                     {
                         for (int i = 0; i < 40; i++)
@@ -719,6 +783,100 @@ namespace Bug0936TickSaverUnits
             // id10 is the current hold-back by design; wake t0+60 must have flushed ids 0..9
             if (missing == 0 && dups == 0) Verdict(c, "PASS", "hold-back flushed by a later cycle, ids 0..9 present once");
             else Verdict(c, "FAIL", missing + " of ids 0..9 missing (first=" + first + "), dups=" + dups);
+        }
+
+        // ---------------- gap cases ----------------
+
+        static List<Sched> SetupU2(Case c, List<Trade>[] arr, double t0)
+        {
+            // memory stays empty: the oracle is the seeded watermark plus the untouched 13-line file
+            c.Obs.Add("alltrades=0 memory_empty");
+            return new List<Sched>();
+        }
+
+        static List<Sched> SetupOldMemory(Case c, List<Trade>[] arr, double t0)
+        {
+            // memory sits below the file watermark: the saver must warn about it and never append it
+            List<Trade> list = new List<Trade>();
+            DateTime dt = new DateTime(2026, 11, 30, 8, 0, 0);
+            for (int i = 0; i < 20; i++) list.Add(Mk(c.Id + "SYM", dt.AddMinutes(i), i, 5));
+            List<Sched> sched = new List<Sched>();
+            sched.Add(new Sched(t0 + 2, () => { arr[0] = list; c.Obs.Add("alltrades=20 older-than-watermark"); }));
+            return sched;
+        }
+
+        // seed watermark as the engine stored it; RED builds lack LastSaveMicroSeconds and read micro=-1
+        static string SeedOf(Case c, out int micro)
+        {
+            micro = -1;
+            List<TradeSaveInfo> seeds = GetF<List<TradeSaveInfo>>(c.Storage, "_tradeSaveInfo");
+            if (seeds == null || seeds.Count == 0) return "none";
+            DateTime t = seeds[0].LastSaveObjectTime;
+            try { micro = (int)F(typeof(TradeSaveInfo), "LastSaveMicroSeconds").GetValue(seeds[0]); }
+            catch (InvalidOperationException) { }
+            return t.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+        }
+
+        static void EvalU2(Case c, string file)
+        {
+            int micro;
+            string seed = SeedOf(c, out micro);
+            int lines = ReadRows(file).Count;
+            c.Obs.Add("seed=" + seed + " micro=" + micro + " file_lines=" + lines
+                + " warns=" + c.WarnWatermark + " errors=" + c.ErrorCount);
+            if (seed == "2030-06-01 00:00:00" && micro == 200 && lines == 13 && c.ErrorCount == 0)
+                Verdict(c, "PASS", "forward-max seed, tie micro 200 from later line, no midnight pull-back, future watermark froze appends");
+            else Verdict(c, "FAIL", "seed=" + seed + " micro=" + micro + " lines=" + lines + " errors=" + c.ErrorCount);
+        }
+
+        static void EvalW(Case c, string file)
+        {
+            int micro;
+            string seed = SeedOf(c, out micro);
+            int lines = ReadRows(file).Count;
+            c.Obs.Add("warns=" + c.WarnWatermark + " file_lines=" + lines + " watermark=" + seed + ":" + micro
+                + " errors=" + c.ErrorCount);
+            // two wakes inside the 40s deadline, one watermark Warning each
+            if (c.WarnWatermark == 2 && lines == 40 && seed == "2026-12-01 10:39:00" && micro == 5 && c.ErrorCount == 0)
+                Verdict(c, "PASS", "exactly one watermark Warning per cycle (2/2), zero append, watermark unchanged");
+            else Verdict(c, "FAIL", "warns=" + c.WarnWatermark + " lines=" + lines + " watermark=" + seed + ":" + micro + " errors=" + c.ErrorCount);
+        }
+
+        static void EvalOoo(Case c, string file)
+        {
+            int micro;
+            string seed = SeedOf(c, out micro);
+            int lines = ReadRows(file).Count;
+            c.Obs.Add("file_lines=" + lines + " watermark=" + seed + ":" + micro + " errors=" + c.ErrorCount);
+            if (lines == 40 && seed == "2026-12-01 10:39:00" && micro == 5 && c.ErrorCount == 0)
+                Verdict(c, "PASS", "older-than-watermark memory not appended, watermark unchanged");
+            else Verdict(c, "FAIL", "lines=" + lines + " watermark=" + seed + ":" + micro + " errors=" + c.ErrorCount);
+        }
+
+        // CTOR-SMOKE: real constructor must own the save state before any harness injection
+        static void CtorSmoke(Case c)
+        {
+            Bug0936Host host = (Bug0936Host)UO(typeof(Bug0936Host));
+            SetF(host, "IsDeleted", false);
+            // production always sets a realization before creating the storage; ServerNameUnique dereferences it
+            SetF(host, "_serverRealization", UO(typeof(OsEngine.Market.Servers.BybitData.BybitDataServerRealization)));
+            ServerTickStorage st;
+            try { st = new ServerTickStorage(host); }
+            catch (Exception e)
+            {
+                c.Obs.Add("ctor_throw_site=" + AooreSite(e.ToString()));
+                Verdict(c, "ERROR", "constructor threw " + e.GetType().Name + ": " + Head(e.Message));
+                return;
+            }
+            List<TradeSaveInfo> state = null;
+            string readErr = "";
+            try { state = GetF<List<TradeSaveInfo>>(st, "_tradeSaveInfo"); }
+            catch (Exception re) { readErr = re.GetType().Name; }
+            SetF(host, "IsDeleted", true);
+            c.Obs.Add("state=" + (state == null ? "null" : state.Count.ToString()));
+            if (state != null && state.Count == 0) { Verdict(c, "PASS", "_tradeSaveInfo non-null and empty right after constructor"); return; }
+            if (state == null) { Verdict(c, "FAIL", "_tradeSaveInfo null right after constructor (read_err=" + readErr + ")"); return; }
+            Verdict(c, "FAIL", "constructor pre-seeded " + state.Count + " entries");
         }
 
         // ---------------- helpers ----------------
