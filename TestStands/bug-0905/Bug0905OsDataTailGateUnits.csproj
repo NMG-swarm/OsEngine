@@ -5,8 +5,8 @@
        OsEngineDll with the freshly built pinned dll from the RED-base worktree.
        Harness path per TZ: real SecurityTfLoader (Min15, Jan 2020 window) driven through public
        Process(IServer, SettingsToLoadSecurity); FakeServer : IServer with scripted answers and call counters;
-       logs captured via the public NewLogMessageEvent. T1 (RED) = R1(A1) R2(A5) R3(A6) must fail on the
-       RED base; G1(full) G2(empty) guards must pass there. Green mode holds the T2 oracle (A1-A7, A9, A10)
+       logs captured via the public NewLogMessageEvent. T1 (RED) = R1(A1) R2(A5) R3(A6) R4(A14 null-probe policy per review-20261205-005) must fail on the
+       RED base; G1(full) G2(empty) guards must pass there. Green mode holds the T2 oracle (A1-A7, A9, A10, A14)
        and is run only against the fixed build. Local corpus, never goes to PR.
        Exit: 0 = expected matrix for the active mode confirmed, 1 = mismatch, 3 = harness error. -->
   <PropertyGroup>

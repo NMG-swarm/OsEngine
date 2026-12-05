@@ -8,9 +8,10 @@
 // Host: real SecurityTfLoader (Min15, window 2020-01-01..2020-01-31 => exactly one pie), driven through
 // public Process(IServer, SettingsToLoadSecurity) under a scratch working directory; FakeServer : IServer
 // scripts main/tail-probe answers and counts every call; engine logs are captured on NewLogMessageEvent.
-// Mode "red": RED pins R1(A1 truncation+give-up), R2(A5 out-of-window), R3(A6 overwrite+anti-spam) must
+// Mode "red": RED pins R1(A1 truncation+give-up), R2(A5 out-of-window), R3(A6 overwrite+anti-spam),
+// R4(A14 null-probe policy per review-20261205-005) must
 // fail on the RED base and guards G1(full answer) G2(empty answer) must pass there; exit 0 only on an
-// exact matrix match. Mode "green": T2 oracle A1-A7, A9, A10 all pass; run only against the fix build.
+// exact matrix match. Mode "green": T2 oracle A1-A7, A9, A10, A14 all pass; run only against the fix build.
 // A10 deliberately does not assert the absence of the head "Candles partial" log; only the absence of
 // the F4 tail Warning is required there. Mode "selftest": fixture-only checks, no engine verdict.
 // Local harness, never goes to PR.
@@ -169,10 +170,11 @@ namespace Bug0905OsDataTailGateUnits
             TestResult r1 = TestA1Truncated("R1", false);
             TestResult r2 = TestA5OutOfWindow("R2", false);
             TestResult r3 = TestA6Overwrite("R3", false);
+            TestResult r4 = TestA14NullProbe("R4", false);
             TestResult g1 = TestFullGuard("G1");
             TestResult g2 = TestEmptyGuard("G2");
 
-            List<TestResult> all = new List<TestResult> { r1, r2, r3, g1, g2 };
+            List<TestResult> all = new List<TestResult> { r1, r2, r3, r4, g1, g2 };
 
             int redsConfirmed = 0;
             int guardFailed = 0;
@@ -206,8 +208,8 @@ namespace Bug0905OsDataTailGateUnits
                 Console.WriteLine(line);
             }
 
-            bool ok = redsConfirmed == 3 && guardFailed == 0;
-            Console.WriteLine("REDS_TOTAL=3 REDS_CONFIRMED=" + redsConfirmed
+            bool ok = redsConfirmed == 4 && guardFailed == 0;
+            Console.WriteLine("REDS_TOTAL=4 REDS_CONFIRMED=" + redsConfirmed
                 + " GUARDS_TOTAL=2 GUARDS_FAILED=" + guardFailed
                 + " FAILS_TOTAL=" + failsTotal
                 + " MATRIX_OK=" + (ok ? 1 : 0));
@@ -227,6 +229,7 @@ namespace Bug0905OsDataTailGateUnits
             all.Add(TestA6Overwrite("T6", true));
             all.Add(TestA7ClampRegression("T7"));
             all.Add(TestA10Unsorted("T10"));
+            all.Add(TestA14NullProbe("T14", true));
 
             TestResult t9 = TestA9PercentSignal(all);
             all.Add(t9);
@@ -328,8 +331,9 @@ namespace Bug0905OsDataTailGateUnits
         }
 
         // A6: a NeedToUpdate refetch with a truncated answer must keep the previously loaded file and
-        // content, log one Warning per day and issue no second server call on the same day (cooldown).
-        // On the RED base: the second cycle truncates the file in place and every cycle re-queries => RED.
+        // content, log one Warning per day and issue no second tail probe on the same day (probe cooldown;
+        // the main refetch cadence of a Load pie under NeedToUpdate stays as on the base).
+        // On the RED base: the second cycle truncates the file in place and neither cooldown nor Warning exists => RED.
         private static TestResult TestA6Overwrite(string id, bool green)
         {
             TestResult tr = new TestResult(id, "A6 refetch with truncated answer preserves file content and is anti-spammed");
@@ -362,8 +366,9 @@ namespace Bug0905OsDataTailGateUnits
                 tr.Check("load-status-kept", f.PieStatus() == DataPieStatus.Load, "status=" + f.PieStatus());
                 tr.Check("tail-warning-once", f.CountLog("incomplete", LogMessageType.Warning) == 1,
                     "warn=" + f.CountLog("incomplete", LogMessageType.Warning));
-                tr.Check("no-new-call-same-day", callsAfterThird == callsAfterSecond,
-                    "calls2=" + callsAfterSecond + " calls3=" + callsAfterThird);
+                tr.Check("probe-once-per-day", f.Server.ProbeCalls == 1,
+                    "probe=" + f.Server.ProbeCalls + " main=" + f.Server.MainCalls
+                    + " calls2=" + callsAfterSecond + " calls3=" + callsAfterThird);
                 tr.Check("success-logged-once", f.CountLog("Candles Load Successfully", null) == 1,
                     "success=" + f.CountLog("Candles Load Successfully", null));
                 tr.Check("no-exception-logs", f.CountExceptionLogs() == 0, "errors=" + f.CountExceptionLogs());
@@ -546,6 +551,58 @@ namespace Bug0905OsDataTailGateUnits
                     "lines=" + (f.TempFileExists() ? f.TempFileLines() : -1));
                 tr.Check("probe-none", f.Server.ProbeCalls == 0, "probe=" + f.Server.ProbeCalls);
                 tr.Check("no-exception-logs", f.CountExceptionLogs() == 0, "errors=" + f.CountExceptionLogs());
+            }
+            return tr;
+        }
+
+        // A14 (review-20261205-005 R1/R2, Prorab null-probe policy "only the actual answer counts"):
+        // a null from the tail probe is a transport failure, not an answer. A null series must not start
+        // the probe cooldown, must not spend the try budget, must not log a tail-gap Warning and must not
+        // give up; recovery by an explicit empty probe list must be accepted without manual action.
+        // On the RED base the first truncated answer is accepted as Load immediately, so the
+        // null-series guards fail there (status/temp/tries/probe-failure log) => RED.
+        private static TestResult TestA14NullProbe(string id, bool green)
+        {
+            TestResult tr = new TestResult(id, "A14 null probe answer keeps budget and cooldown and recovery loads");
+
+            List<Candle> trunc = MakeCandles(WinStart, TruncCount);
+
+            using (Fixture f = new Fixture(id + (green ? "-g" : "-r")))
+            {
+                f.Server.MainScript = delegate { return trunc; };
+                f.Server.ProbeScript = delegate { return null; };
+                for (int cycle = 0; cycle < 3; cycle++)
+                {
+                    f.Cycle(false);
+                }
+
+                tr.Check("null-series-status-not-load", f.PieStatus() != DataPieStatus.Load, "status=" + f.PieStatus());
+                tr.Check("null-series-no-temp", !f.TempFileExists(), "temp=" + f.TempFileExists());
+                tr.Check("null-series-budget-zero", f.Tries() == 0, "tries=" + f.Tries());
+                tr.Check("no-tail-gap-warning", f.CountLog("incomplete", LogMessageType.Warning) == 0,
+                    "warn=" + f.CountLog("incomplete", LogMessageType.Warning));
+                tr.Check("no-giveup-warning", f.CountLog("abandoned", LogMessageType.Warning) == 0,
+                    "giveup=" + f.CountLog("abandoned", LogMessageType.Warning));
+                tr.Check("probe-failure-logged", f.CountLog("probe failed", LogMessageType.System) >= 1,
+                    "sys=" + f.CountLog("probe failed", LogMessageType.System));
+
+                f.Server.ProbeScript = delegate { return new List<Candle>(); };
+                f.Cycle(false);
+
+                tr.Check("recovery-load", f.PieStatus() == DataPieStatus.Load, "status=" + f.PieStatus());
+                tr.Check("recovery-temp-truncated", f.TempFileExists() && f.TempFileLines() == TruncCount,
+                    "lines=" + (f.TempFileExists() ? f.TempFileLines() : -1) + " want=" + TruncCount);
+                tr.Check("success-log-once", f.CountLog("Candles Load Successfully", null) == 1,
+                    "success=" + f.CountLog("Candles Load Successfully", null));
+                tr.Check("no-exception-logs", f.CountExceptionLogs() == 0, "errors=" + f.CountExceptionLogs());
+
+                if (green)
+                {
+                    tr.Check("main-one-per-cycle", f.Server.MainCalls == 4, "main=" + f.Server.MainCalls);
+                    tr.Check("probe-null-3-plus-recovery", f.Server.ProbeCalls == 4, "probe=" + f.Server.ProbeCalls);
+                    tr.Check("still-no-tail-gap-warning", f.CountLog("incomplete", LogMessageType.Warning) == 0,
+                        "warn=" + f.CountLog("incomplete", LogMessageType.Warning));
+                }
             }
             return tr;
         }

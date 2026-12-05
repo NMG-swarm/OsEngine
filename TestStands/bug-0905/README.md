@@ -17,7 +17,8 @@ Warning lines are stable.
 |----|------|----------------------|---------|
 | R1 | A1  | RED (fails > 0) | truncated ~30% answer must not flip Load, no temp file, tail Warning with last-candle date + expected end, single give-up Warning after 3 tries, no success log, percent < 100 |
 | R2 | A5  | RED (fails > 0) | non-empty answer entirely outside the window must log "Error. No candles", keep status != Load, write no file (base: Load + empty file) |
-| R3 | A6  | RED (fails > 0) | NeedToUpdate refetch with truncated answer must keep file content byte-identical, one Warning/day, no second call same day (cooldown), success logged once (base: overwrite + re-query each cycle) |
+| R3 | A6  | RED (fails > 0) | NeedToUpdate refetch with truncated answer must keep file content byte-identical, one Warning/day, no second tail probe same day (probe cooldown; main refetch cadence unchanged), success logged once (base: overwrite + no cooldown/Warning) |
+| R4 | A14 | RED (fails > 0) | null tail-probe answer = transport failure: null series keeps status != Load, no temp file, try budget intact (0), no tail-gap Warning, no give-up, System "probe failed" log; recovery via explicit empty probe list loads (base: first truncated answer is Load => RED) |
 | G1 | A2  | PASS on base | full answer: Load, one "Load Successfully", exactly 1 server call, 2881 file lines, percent 100 |
 | G2 | empty | PASS on base | empty answer: "Error. No candles", status != Load, no file |
 
@@ -27,11 +28,13 @@ Green mode (T2 oracle, prepared only - run after the fix commit): T1=A1(+cooldow
 T2=A2, T3=A3 holiday tail via one empty probe, T4=A4 weekend gap inside tolerance without probe,
 T5=A5, T6=A6, T7=A7 BUG-0418/0437 clamp+filter regression, T9=A9 percent signal pins,
 T10=A10 unsorted answer accepted (per OdB ruling T10 does NOT assert absence of the head "Candles
-partial" log; only the tail Warning must be absent).
+partial" log; only the tail Warning must be absent), T14=A14 null-probe transport policy (series of
+null probes: no cooldown, no try spend, no tail-gap Warning; recovery by empty list loads).
 
 Log-contract substrings shared with the fix session: F4 Warning contains `incomplete` plus
 `<lastStart>.ToString()` and `<realEnd>.ToString()`; F5 give-up Warning contains `abandoned`; both
-carry `LogMessageType.Warning`.
+carry `LogMessageType.Warning`. Null tail-probe answer logs `probe failed` with `LogMessageType.System`
+only - no Warning, no cooldown, try refunded (Prorab decision from review-20261205-005 R1).
 
 ## Run
 
