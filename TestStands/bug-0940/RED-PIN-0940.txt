@@ -1,0 +1,10 @@
+bug-0940 RED pins (tests-only session, created before any code)
+evidence_dll_sha256=f7c78af70897dc0ddb24b33a4cd808edac5e158e8f94fb8770fbdddaf74b9d93
+evidence_dll_source=wt-bug-0911-stands obj\Debug (dll of recorded a7/base-s6a+s6b runs, card Razbor)
+basepin_dll_sha256=7d74bd44862d769adb7c3286950fa876effe8b14ed2286a58a727e27dba09bec
+basepin_dll_source=wt-bug-0940-stands bin\Debug, attested by Artifacts/Tasks/bug-0940/base-pin.txt (built=2026-12-05T07:08, log base-build-log.txt)
+base_commit=3a0090d755d42001702a37867c45cb951e5c3667 (origin/master as of 2026-12-05)
+note: task/card name base sha F7C78AF7 (evidence); base-pin.txt records rebuild 7D74BD44 of the same commit;
+note: same-commit rebuilds are not bit-identical (precedent bug-0938 DFD49D10, MEMORY sha-gate lesson);
+note: RED matrix runs against both copies, row statuses must match (parity gate in run-red-0940.ps1)
+copies are read-only, outside engine slots; run-red-0940.ps1 sha-gates them on every run
