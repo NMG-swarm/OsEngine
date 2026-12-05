@@ -3989,7 +3989,20 @@ namespace OsEngine.Market.Servers
             catch (Exception error)
             {
                 Interlocked.Exchange(ref _tradeBeepInFlight, 0);
+                ReportTradeBeepError(error);
+            }
+        }
+
+        private static void ReportTradeBeepError(Exception error)
+        {
+            try
+            {
                 ServerMaster.SendNewLogMessage(error.ToString(), LogMessageType.Error);
+            }
+            catch (Exception logError)
+            {
+                // A failing logger must not crash the beep thread: the caller has already released the gate.
+                System.Diagnostics.Trace.WriteLine(logError.ToString());
             }
         }
 
@@ -4005,15 +4018,7 @@ namespace OsEngine.Market.Servers
                 // The gate is released before the journal write: a blocked logger must not hold it.
                 Interlocked.Exchange(ref _tradeBeepInFlight, 0);
                 released = true;
-                try
-                {
-                    ServerMaster.SendNewLogMessage(error.ToString(), LogMessageType.Error);
-                }
-                catch (Exception logError)
-                {
-                    // A failing logger must not crash the bare beep thread; the gate is already released.
-                    System.Diagnostics.Trace.WriteLine(logError.ToString());
-                }
+                ReportTradeBeepError(error);
             }
             finally
             {
