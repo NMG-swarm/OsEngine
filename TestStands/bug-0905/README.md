@@ -24,15 +24,34 @@ Warning lines are stable.
 
 Guards G1/G2 pin behavior that must not change in either direction; a false RED here invalidates the pin run.
 
-Green mode (T2 oracle, prepared only - run after the fix commit): T1=A1(+cooldown/try-budget pins),
-T2=A2, T3=A3 holiday tail via one empty probe, T4=A4 weekend gap inside tolerance without probe,
+Green mode (T2 oracle, prepared only - run after the fix commit): T1=A1(3 simulated days via DayRollover;
+E1 budget = actual attempts: 3 actual rejects -> try=3 -> single give-up, skips refund, warn 1/day,
+no give-up before the budget is spent),
+T2=A2, T3=A3 holiday tail via one empty probe (success logged exactly once),
+T4=A4 weekend gap inside tolerance without probe,
 T5=A5, T6=A6, T7=A7 BUG-0418/0437 clamp+filter regression, T9=A9 percent signal pins,
 T10=A10 unsorted answer accepted (per OdB ruling T10 does NOT assert absence of the head "Candles
 partial" log; only the tail Warning must be absent), T14=A14 null-probe policy + v4 null cooldown (series
 of null probes: exactly one actual probe in the 10-min window, budget refunded, no tail-gap Warning;
 recovery by empty list after aging LastProbeNullAt loads, total probes = null once + recovery once),
 T15=A14 exception twin (C1): throwing tail probe repeats the null policy verbatim - same counters, budget 0,
-one System "probe failed (exception)" line on the actual call, recovery by empty list after aging loads.
+one System "probe failed (exception)" line on the actual call, recovery by empty list after aging loads;
+E2: the reason is flattened (newlines -> " | ", ';' -> ',') so the Log.cs file reader keeps the record.
+
+ODTS gap tests (plan-20261205-009, green-only; on the RED base U-101/U-102/U-104 would also fail,
+U-103 is a characterization identical on both sides):
+T16=U-101 two-pie window (Min15 > 180 days): the gate runs on each pie's own realEnd (middle pie
+interval != TimeEnd - catches the TimeEnd<->realEnd mutant blind in single-pie fixtures), probe interval
+= lastStart+TF..realEnd, warning carries the pie's own expected end, gap of exactly 4 days passes with
+no probe (boundary `<` not `<=`), success log once.
+T17=U-102 give-up lifecycle: once per run, extra cycles and day rollover stay silent, restart
+(CreateDataPies reload, warned flag is runtime) re-announces exactly once - ACCEPTED; null-probe series
+across a day change never burns the budget.
+T18=U-103 characterization: Settings_ is exactly one int line, a legacy one-int file loads, runtime
+fields (LastTailProbeDate/LastTailWarningDate/LastProbeNullAt/TailGiveUpWarned) never serialize, a Load
+pie file stays byte-identical across a restart cycle.
+T19=U-104 (E1 refund pin): transient truncation + non-empty probe self-heals to Load on the next full
+answer; cooldown skips return the try; exactly 3 actual attempts -> give-up, not sooner.
 
 Log-contract substrings shared with the fix session: F4 Warning contains `incomplete` plus
 `<lastStart>.ToString()` and `<realEnd>.ToString()`; F5 give-up Warning contains `abandoned`; both

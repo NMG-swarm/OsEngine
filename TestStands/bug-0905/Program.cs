@@ -11,8 +11,8 @@
 // Mode "red": RED pins R1(A1 truncation+give-up), R2(A5 out-of-window), R3(A6 overwrite+anti-spam),
 // R4(A14 null-probe policy + v4 10-min null cooldown) must
 // fail on the RED base and guards G1(full answer) G2(empty answer) must pass there; exit 0 only on an
-// exact matrix match. Mode "green": T2 oracle A1-A7, A9, A10, A14, A14-throw-twin all pass; run only against
-// the fix build.
+// exact matrix match. Mode "green": T2 oracle A1-A7, A9, A10, A14, A14-throw-twin plus U-101..U-104 gap
+// tests (plan-20261205-009, G1..G5) all pass; run only against the fix build.
 // A10 deliberately does not assert the absence of the head "Candles partial" log; only the absence of
 // the F4 tail Warning is required there. Mode "selftest": fixture-only checks, no engine verdict.
 // Local harness, never goes to PR.
@@ -22,6 +22,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text;
 using OsEngine.Candles;
 using OsEngine.Entity;
@@ -232,6 +233,10 @@ namespace Bug0905OsDataTailGateUnits
             all.Add(TestA10Unsorted("T10"));
             all.Add(TestA14NullProbe("T14", true));
             all.Add(TestA14ThrowProbe("T15"));
+            all.Add(TestMiddlePieRealEnd("T16"));
+            all.Add(TestGiveUpLifecycle("T17"));
+            all.Add(TestPieSettingsFormat("T18"));
+            all.Add(TestTransientSelfHealAndActualBudget("T19"));
 
             TestResult t9 = TestA9PercentSignal(all);
             all.Add(t9);
@@ -271,10 +276,17 @@ namespace Bug0905OsDataTailGateUnits
             {
                 f.Server.MainScript = delegate { return trunc; };
                 f.Server.ProbeScript = delegate { return probe; };
-                for (int cycle = 0; cycle < 4; cycle++)
-                {
-                    f.Cycle(false);
-                }
+                // E1 semantics: cooldown skips return the try, so the 3-try budget is spent by three actual
+                // attempts across three simulated days, and the give-up follows on the next pass of the gate.
+                f.Cycle(false);
+                f.Cycle(false);
+                f.DayRollover();
+                f.Cycle(false);
+                f.Cycle(false);
+                f.DayRollover();
+                f.Cycle(false);
+                int giveupBeforeGate = f.CountLog("abandoned", LogMessageType.Warning);
+                f.Cycle(false);
 
                 tr.Check("status-not-load", f.PieStatus() != DataPieStatus.Load, "status=" + f.PieStatus());
                 tr.Check("no-temp-file", !f.TempFileExists(), "temp=" + f.TempFileExists());
@@ -292,7 +304,8 @@ namespace Bug0905OsDataTailGateUnits
 
                 if (green)
                 {
-                    tr.Check("one-main-one-probe", f.Server.MainCalls == 1 && f.Server.ProbeCalls == 1,
+                    tr.Check("no-giveup-before-budget-spent", giveupBeforeGate == 0, "giveup=" + giveupBeforeGate);
+                    tr.Check("main-probe-one-actual-per-day", f.Server.MainCalls == 3 && f.Server.ProbeCalls == 3,
                         "main=" + f.Server.MainCalls + " probe=" + f.Server.ProbeCalls);
                     tr.Check("tail-warning-once-per-day", f.CountLog("incomplete", LogMessageType.Warning) == 1,
                         "warn=" + f.CountLog("incomplete", LogMessageType.Warning));
@@ -446,6 +459,8 @@ namespace Bug0905OsDataTailGateUnits
                 tr.Check("main-exactly-one", f.Server.MainCalls == 1, "main=" + f.Server.MainCalls);
                 tr.Check("no-tail-warning", f.CountLog("incomplete", LogMessageType.Warning) == 0,
                     "warn=" + f.CountLog("incomplete", LogMessageType.Warning));
+                tr.Check("success-log-once", f.CountLog("Candles Load Successfully", null) == 1,
+                    "success=" + f.CountLog("Candles Load Successfully", null));
                 tr.Check("percent-100", f.Percent() == 100m, "percent=" + f.Percent());
                 tr.Check("no-exception-logs", f.CountExceptionLogs() == 0, "errors=" + f.CountExceptionLogs());
             }
@@ -638,7 +653,10 @@ namespace Bug0905OsDataTailGateUnits
             using (Fixture f = new Fixture(id + "-g"))
             {
                 f.Server.MainScript = delegate { return trunc; };
-                f.Server.ProbeScript = delegate { throw new InvalidOperationException("synthetic probe transport failure"); };
+                f.Server.ProbeScript = delegate
+                {
+                    throw new InvalidOperationException("synthetic probe failure; detail-A\r\nline-B");
+                };
 
                 f.Cycle(false);
                 int probesAfterFirst = f.Server.ProbeCalls;
@@ -677,8 +695,267 @@ namespace Bug0905OsDataTailGateUnits
                 tr.Check("no-exception-logs", f.CountExceptionLogs() == 0, "errors=" + f.CountExceptionLogs());
                 tr.Check("main-one-per-cycle", f.Server.MainCalls == 4, "main=" + f.Server.MainCalls);
                 tr.Check("probe-throw-once-plus-recovery", f.Server.ProbeCalls == 2, "probe=" + f.Server.ProbeCalls);
+
+                string failLine = f.FirstLog("Tail probe failed (exception)");
+                tr.Check("reason-flattened", failLine != null && failLine.IndexOf('\r') < 0
+                        && failLine.IndexOf('\n') < 0 && failLine.Split(';').Length == 1
+                        && failLine.Contains(" | ") && failLine.Contains("reason: System.InvalidOperationException"),
+                    "msg=" + (failLine ?? "<none>"));
+                // The Log.cs file reader keeps only "time;type;message;" lines splitting into exactly four parts.
+                string record = "05.12.2020 12:00:00;System;" + (failLine ?? "") + ";";
+                tr.Check("log-reader-record-intact", failLine != null && record.Split(';').Length == 4,
+                    "parts=" + record.Split(';').Length);
             }
             return tr;
+        }
+
+        // U-101 (G1): the gate runs against each pie's own realEnd and the probe keeps its interval contract.
+        // A Min15 window over 180 days yields two pies, so the middle pie's realEnd sits below TimeEnd and the
+        // interval assertions catch the TimeEnd<->realEnd mutant all single-pie tests are blind to.
+        private static TestResult TestMiddlePieRealEnd(string id)
+        {
+            TestResult tr = new TestResult(id, "U-101 middle pie gates on its own realEnd and probe keeps its interval");
+
+            DateTime winStart = new DateTime(2020, 1, 1);
+            DateTime winEnd = new DateTime(2020, 7, 31);
+
+            using (Fixture f = new Fixture(id + "-g", winStart, winEnd))
+            {
+                DateTime realEnd0 = f.PieRealEnd(0);
+                long truncMinutes = (long)(realEnd0.AddDays(-10) - winStart).TotalMinutes;
+                int truncCount = (int)(truncMinutes / 15) + 1;
+                DateTime truncLast = winStart.AddMinutes(15L * (truncCount - 1));
+                List<Candle> probe = MakeCandles(truncLast + Step, 3);
+
+                f.Server.MainPredicate = delegate (DateTime from, DateTime to)
+                {
+                    return from == f.PieStart(0) || from == f.PieStart(1);
+                };
+                f.Server.MainScriptByInterval = delegate (DateTime from, DateTime to)
+                {
+                    long minutes = to < winEnd
+                        ? (long)(to.AddDays(-10) - from).TotalMinutes
+                        : (long)(to - from).TotalMinutes;
+                    return MakeCandles(from, (int)(minutes / 15) + 1);
+                };
+                f.Server.ProbeScript = delegate { return probe; };
+
+                f.Cycle(false);
+                f.Cycle(false);
+
+                tr.Check("two-pies-created", f.PieCount() == 2, "pies=" + f.PieCount());
+                tr.Check("main-interval-own-real-end", f.Server.MainIntervals.Count == 2
+                        && f.Server.MainIntervals[0].Key == winStart
+                        && f.Server.MainIntervals[0].Value == realEnd0 && realEnd0 < winEnd,
+                    "main0=" + (f.Server.MainIntervals.Count > 0
+                        ? DescribeInterval(f.Server.MainIntervals[0]) : "<none>")
+                    + " realEnd0=" + realEnd0.ToString(CultureInfo.InvariantCulture));
+                tr.Check("probe-interval-contract", f.Server.ProbeIntervals.Count == 1
+                        && f.Server.ProbeIntervals[0].Key == truncLast + Step
+                        && f.Server.ProbeIntervals[0].Value == realEnd0,
+                    "probe=" + (f.Server.ProbeIntervals.Count > 0
+                        ? DescribeInterval(f.Server.ProbeIntervals[0]) : "<none>")
+                    + " want=" + DescribeInterval(
+                        new KeyValuePair<DateTime, DateTime>(truncLast + Step, realEnd0)));
+                string warning = f.FirstIncompleteWarning();
+                tr.Check("warning-own-expected-end", warning != null
+                        && warning.Contains(realEnd0.ToString(CultureInfo.InvariantCulture))
+                        && warning.Contains(truncLast.ToString(CultureInfo.InvariantCulture))
+                        && !warning.Contains(winEnd.ToString(CultureInfo.InvariantCulture)),
+                    "warning=" + (warning ?? "<none>"));
+                tr.Check("middle-pie-rejected", f.PieStatusAt(0) != DataPieStatus.Load
+                        && !f.TempFileExistsAt(0), "status=" + f.PieStatusAt(0) + " temp=" + f.TempFileExistsAt(0));
+                tr.Check("last-pie-loaded", f.PieStatusAt(1) == DataPieStatus.Load && f.TempFileExistsAt(1),
+                    "status=" + f.PieStatusAt(1) + " temp=" + f.TempFileExistsAt(1));
+                tr.Check("cooldown-skip-only-second-cycle", f.Server.MainCalls == 2 && f.Server.ProbeCalls == 1,
+                    "main=" + f.Server.MainCalls + " probe=" + f.Server.ProbeCalls);
+                tr.Check("no-exception-logs", f.CountExceptionLogs() == 0, "errors=" + f.CountExceptionLogs());
+            }
+
+            // Gate boundary: a gap of exactly 4 days passes without any probe (predicate <, not <=).
+            using (Fixture b = new Fixture(id + "-b"))
+            {
+                long minutes = (long)(WinEnd.AddDays(-4) - WinStart).TotalMinutes;
+                int count = (int)(minutes / 15) + 1;
+                b.Server.MainScript = delegate { return MakeCandles(WinStart, count); };
+                b.Server.ProbeScript = delegate { throw new Exception("boundary gap must not probe"); };
+                b.Cycle(false);
+                tr.Check("boundary-4d-no-probe", b.Server.ProbeCalls == 0 && b.PieStatus() == DataPieStatus.Load,
+                    "probe=" + b.Server.ProbeCalls + " status=" + b.PieStatus());
+            }
+            return tr;
+        }
+
+        // U-102 (G2): give-up sounds once per run, extra cycles and a day rollover stay silent on it, and a
+        // restart re-announces exactly once because the warned flag is runtime while the try budget persists.
+        private static TestResult TestGiveUpLifecycle(string id)
+        {
+            TestResult tr = new TestResult(id, "U-102 give-up once per run; rollover silent; restart re-announce accepted");
+
+            List<Candle> trunc = MakeCandles(WinStart, TruncCount);
+            List<Candle> probe = MakeCandles(trunc[trunc.Count - 1].TimeStart + Step, 3);
+
+            using (Fixture f = new Fixture(id + "-g"))
+            {
+                f.Server.MainScript = delegate { return trunc; };
+                f.Server.ProbeScript = delegate { return probe; };
+
+                f.Cycle(false);
+                f.Cycle(false);
+                f.DayRollover();
+                f.Cycle(false);
+                f.Cycle(false);
+                f.DayRollover();
+                f.Cycle(false);
+                f.Cycle(false);
+                tr.Check("giveup-once-after-3-actual", f.CountLog("abandoned", LogMessageType.Warning) == 1,
+                    "giveup=" + f.CountLog("abandoned", LogMessageType.Warning));
+
+                f.Cycle(false);
+                f.Cycle(false);
+                f.DayRollover();
+                f.Cycle(false);
+                tr.Check("rollover-and-extra-cycles-stay-silent",
+                    f.CountLog("abandoned", LogMessageType.Warning) == 1 && f.Server.MainCalls == 3 && f.Tries() == 3,
+                    "giveup=" + f.CountLog("abandoned", LogMessageType.Warning)
+                    + " main=" + f.Server.MainCalls + " tries=" + f.Tries());
+
+                f.Recreate();
+                f.Cycle(false);
+                tr.Check("restart-reannounce-once-accepted", f.CountLog("abandoned", LogMessageType.Warning) == 2
+                        && f.Server.MainCalls == 3,
+                    "giveup=" + f.CountLog("abandoned", LogMessageType.Warning) + " main=" + f.Server.MainCalls);
+                tr.Check("giveup-no-exception-logs", f.CountExceptionLogs() == 0, "errors=" + f.CountExceptionLogs());
+            }
+
+            // A null-probe series across a day change never burns the budget and probes once per cooldown window.
+            using (Fixture n = new Fixture(id + "-n"))
+            {
+                n.Server.MainScript = delegate { return trunc; };
+                n.Server.ProbeScript = delegate { return null; };
+                n.Cycle(false);
+                n.DayRollover();
+                n.Cycle(false);
+                n.AgeNullCooldown();
+                n.Cycle(false);
+                tr.Check("null-series-budget-zero", n.Tries() == 0, "tries=" + n.Tries());
+                tr.Check("null-series-probe-per-window", n.Server.ProbeCalls == 2, "probe=" + n.Server.ProbeCalls);
+                tr.Check("null-series-no-giveup", n.CountLog("abandoned", LogMessageType.Warning) == 0,
+                    "giveup=" + n.CountLog("abandoned", LogMessageType.Warning));
+            }
+            return tr;
+        }
+
+        // U-103 (G3) characterization: Settings_ stays exactly one int line, a legacy one-int file loads,
+        // runtime fields never reach the file, and a Load pie file is untouched across a restart cycle.
+        private static TestResult TestPieSettingsFormat(string id)
+        {
+            TestResult tr = new TestResult(id, "U-103 Settings_ one int; legacy load; runtime fields not serialized");
+
+            List<Candle> full = MakeCandles(WinStart, FullCount);
+
+            using (Fixture f = new Fixture(id + "-g"))
+            {
+                f.Server.MainScript = delegate { return full; };
+                f.Cycle(false);
+                tr.Check("baseline-load", f.PieStatus() == DataPieStatus.Load, "status=" + f.PieStatus());
+                string shaBefore = f.TempFileSha();
+
+                DataPie pie = f.Pie(0);
+                SetRuntimeField(pie, "LastTailProbeDate", DateTime.Today);
+                SetRuntimeField(pie, "LastTailWarningDate", DateTime.Today);
+                SetRuntimeField(pie, "LastProbeNullAt", new DateTime(2020, 5, 5, 12, 0, 0));
+                SetRuntimeField(pie, "TailGiveUpWarned", true);
+                pie.CountTriesToLoadSet = 1;
+
+                string settings = f.SettingsFileText();
+                string[] lines = settings.Split(new string[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
+                int parsed;
+                tr.Check("settings-one-int-line", lines.Length == 1
+                        && int.TryParse(lines[0].Trim(), out parsed) && parsed == 1,
+                    "settings=" + settings.Replace("\r\n", "\\r\\n"));
+                tr.Check("settings-no-runtime-fields", !settings.Contains("LastTail") && !settings.Contains("0001")
+                        && !settings.Contains(";"), "settings=" + settings.Replace("\r\n", "\\r\\n"));
+
+                File.WriteAllText(f.SettingsFilePath(), "2" + Environment.NewLine);
+                f.Recreate();
+                tr.Check("legacy-one-int-restored", f.Tries() == 2, "tries=" + f.Tries());
+
+                f.Cycle(false);
+                tr.Check("old-load-file-untouched", f.PieStatus() == DataPieStatus.Load
+                        && f.TempFileSha() == shaBefore && f.CountExceptionLogs() == 0,
+                    "status=" + f.PieStatus() + " shaSame=" + (f.TempFileSha() == shaBefore));
+            }
+            return tr;
+        }
+
+        // U-104 (G5, refund decision): a transient truncation self-heals on the next full answer within the
+        // run; cooldown skips return the try, so give-up needs exactly three actual attempts, not sooner.
+        private static TestResult TestTransientSelfHealAndActualBudget(string id)
+        {
+            TestResult tr = new TestResult(id, "U-104 transient truncation self-heals next day; give-up after 3 actual only");
+
+            List<Candle> trunc = MakeCandles(WinStart, TruncCount);
+            List<Candle> full = MakeCandles(WinStart, FullCount);
+            List<Candle> probe = MakeCandles(trunc[trunc.Count - 1].TimeStart + Step, 3);
+
+            using (Fixture f = new Fixture(id + "-heal"))
+            {
+                f.Server.MainScript = delegate { return trunc; };
+                f.Server.ProbeScript = delegate { return probe; };
+                f.Cycle(false);
+                f.Cycle(false);
+                tr.Check("skip-returns-the-try", f.Tries() == 1, "tries=" + f.Tries());
+
+                f.DayRollover();
+                f.Server.MainScript = delegate { return full; };
+                f.Cycle(false);
+                tr.Check("self-heal-next-day-load", f.PieStatus() == DataPieStatus.Load
+                        && f.Percent() == 100m && f.CountLog("abandoned", LogMessageType.Warning) == 0
+                        && f.Server.MainCalls == 2 && f.Server.ProbeCalls == 1,
+                    "status=" + f.PieStatus() + " percent=" + f.Percent()
+                    + " main=" + f.Server.MainCalls + " probe=" + f.Server.ProbeCalls);
+                tr.Check("heal-warning-stays-one", f.CountLog("incomplete", LogMessageType.Warning) == 1,
+                    "warn=" + f.CountLog("incomplete", LogMessageType.Warning));
+            }
+
+            using (Fixture g = new Fixture(id + "-persist"))
+            {
+                g.Server.MainScript = delegate { return trunc; };
+                g.Server.ProbeScript = delegate { return probe; };
+                g.Cycle(false);
+                g.Cycle(false);
+                g.DayRollover();
+                g.Cycle(false);
+                g.Cycle(false);
+                g.DayRollover();
+                g.Cycle(false);
+                tr.Check("no-giveup-before-third-actual", g.CountLog("abandoned", LogMessageType.Warning) == 0,
+                    "giveup=" + g.CountLog("abandoned", LogMessageType.Warning));
+                g.Cycle(false);
+                tr.Check("giveup-after-exactly-3-actual", g.CountLog("abandoned", LogMessageType.Warning) == 1
+                        && g.Server.MainCalls == 3 && g.Tries() == 3,
+                    "giveup=" + g.CountLog("abandoned", LogMessageType.Warning)
+                    + " main=" + g.Server.MainCalls + " tries=" + g.Tries());
+            }
+            return tr;
+        }
+
+        private static string DescribeInterval(KeyValuePair<DateTime, DateTime> interval)
+        {
+            return interval.Key.ToString(CultureInfo.InvariantCulture) + ".."
+                + interval.Value.ToString(CultureInfo.InvariantCulture);
+        }
+
+        private static void SetRuntimeField(DataPie pie, string name, object value)
+        {
+            FieldInfo field = typeof(DataPie).GetField(name,
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (field == null)
+            {
+                throw new Exception("runtime field " + name + " absent - engine shape changed");
+            }
+            field.SetValue(pie, value);
         }
 
         // ---------- fixture ----------
@@ -714,16 +991,27 @@ namespace Bug0905OsDataTailGateUnits
 
             public readonly FakeServer Server = new FakeServer();
 
-            public Fixture(string name)
+            public readonly DateTime WindowStart;
+
+            public readonly DateTime WindowEnd;
+
+            public Fixture(string name) : this(name, Program.WinStart, Program.WinEnd)
             {
+            }
+
+            public Fixture(string name, DateTime windowStart, DateTime windowEnd)
+            {
+                WindowStart = windowStart;
+                WindowEnd = windowEnd;
+
                 _dir = Path.Combine(_scratchRoot, name);
                 Directory.CreateDirectory(_dir);
                 Directory.SetCurrentDirectory(_dir);
 
                 _loader = new SecurityTfLoader("set-" + name, "BRG0", TimeFrame.Min15, "SPFC", "BRG0", "TQBR", 0.01m, 1m);
                 _loader.SecId = "BRG0";
-                _loader.TimeStart = WinStart;
-                _loader.TimeEnd = WinEnd;
+                _loader.TimeStart = windowStart;
+                _loader.TimeEnd = windowEnd;
                 _loader.NewLogMessageEvent += delegate (string message, LogMessageType type)
                 {
                     _logs.Add(new LogEntry(message, type));
@@ -742,7 +1030,7 @@ namespace Bug0905OsDataTailGateUnits
 
             public void Cycle(bool needToUpdate)
             {
-                Server.MainFrom = WinStart;
+                Server.MainFrom = WindowStart;
                 SettingsToLoadSecurity param = new SettingsToLoadSecurity();
                 param.Regime = DataSetState.On;
                 param.NeedToUpdate = needToUpdate;
@@ -773,6 +1061,70 @@ namespace Bug0905OsDataTailGateUnits
                 field.SetValue(_loader.DataPies[0], DateTime.MinValue);
             }
 
+            // Simulates the calendar rolling to the next day for the F2 probe cooldown. On the RED base the
+            // runtime field does not exist and the call is a no-op.
+            public void DayRollover()
+            {
+                FieldInfo field = typeof(DataPie).GetField("LastTailProbeDate",
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (field == null)
+                {
+                    Console.WriteLine("INFO day-rollover: LastTailProbeDate absent (pre-fix engine)");
+                    return;
+                }
+                for (int i = 0; i < _loader.DataPies.Count; i++)
+                {
+                    field.SetValue(_loader.DataPies[i], DateTime.MinValue);
+                }
+            }
+
+            // Restart simulation: fresh pie objects over the same files, LoadPieSettings and UpDateStatus rerun.
+            public void Recreate()
+            {
+                _loader.CreateDataPies();
+            }
+
+            public int PieCount()
+            {
+                return _loader.DataPies.Count;
+            }
+
+            public DataPie Pie(int i)
+            {
+                return _loader.DataPies[i];
+            }
+
+            public DateTime PieStart(int i)
+            {
+                return _loader.DataPies[i].Start;
+            }
+
+            public DateTime PieEnd(int i)
+            {
+                return _loader.DataPies[i].End;
+            }
+
+            // Mirrors the loader realEnd clamp so tests assert the gate against the value the engine used.
+            public DateTime PieRealEnd(int i)
+            {
+                DateTime realEnd = _loader.DataPies[i].End.AddHours(23).AddMinutes(59);
+                if (realEnd > WindowEnd)
+                {
+                    realEnd = WindowEnd;
+                }
+                return realEnd;
+            }
+
+            public DataPieStatus PieStatusAt(int i)
+            {
+                return _loader.DataPies[i].Status;
+            }
+
+            public int TriesAt(int i)
+            {
+                return _loader.DataPies[i].CountTriesToLoadSet;
+            }
+
             public DateTime FilterEnd()
             {
                 return _loader.DataPies[0].FilterEnd;
@@ -785,8 +1137,37 @@ namespace Bug0905OsDataTailGateUnits
 
             public string TempFilePath()
             {
+                return TempFilePathFor(0);
+            }
+
+            public string TempFilePathFor(int i)
+            {
                 string folder = (string)_tempFolderField.GetValue(_loader);
-                return folder + "\\" + _loader.DataPies[0].TempFileName;
+                return folder + "\\" + _loader.DataPies[i].TempFileName;
+            }
+
+            public bool TempFileExistsAt(int i)
+            {
+                return File.Exists(TempFilePathFor(i));
+            }
+
+            public string SettingsFilePath()
+            {
+                string folder = (string)_tempFolderField.GetValue(_loader);
+                return folder + "\\Settings_" + _loader.DataPies[0].TempFileName;
+            }
+
+            public string SettingsFileText()
+            {
+                return File.ReadAllText(SettingsFilePath());
+            }
+
+            public string TempFileSha()
+            {
+                using (SHA256 sha = SHA256.Create())
+                {
+                    return BitConverter.ToString(sha.ComputeHash(File.ReadAllBytes(TempFilePath())));
+                }
             }
 
             public bool TempFileExists()
@@ -835,6 +1216,18 @@ namespace Bug0905OsDataTailGateUnits
                     }
                 }
                 return count;
+            }
+
+            public string FirstLog(string needle)
+            {
+                foreach (LogEntry entry in _logs)
+                {
+                    if (entry.Message.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        return entry.Message;
+                    }
+                }
+                return null;
             }
 
             public string FirstIncompleteWarning()
@@ -937,23 +1330,39 @@ namespace Bug0905OsDataTailGateUnits
 
             public Func<List<Candle>> ProbeScript = delegate { return null; };
 
+            // Interval-aware script and classifier for multi-pie fixtures; plain script applies when unset.
+            public Func<DateTime, DateTime, List<Candle>> MainScriptByInterval;
+
+            public Func<DateTime, DateTime, bool> MainPredicate;
+
             public int MainCalls;
 
             public int ProbeCalls;
 
             public List<string> Requests = new List<string>();
 
+            public List<KeyValuePair<DateTime, DateTime>> MainIntervals = new List<KeyValuePair<DateTime, DateTime>>();
+
+            public List<KeyValuePair<DateTime, DateTime>> ProbeIntervals = new List<KeyValuePair<DateTime, DateTime>>();
+
             public List<Candle> GetCandleDataToSecurity(string securityName, string securityClass,
                 TimeFrameBuilder timeFrameBuilder, DateTime startTime, DateTime endTime,
                 DateTime actualTime, bool needToUpdate)
             {
                 Requests.Add(startTime.ToString(CultureInfo.InvariantCulture) + ".." + endTime.ToString(CultureInfo.InvariantCulture));
-                if (startTime == MainFrom)
+                bool isMain = MainPredicate != null ? MainPredicate(startTime, endTime) : startTime == MainFrom;
+                if (isMain)
                 {
                     MainCalls++;
+                    MainIntervals.Add(new KeyValuePair<DateTime, DateTime>(startTime, endTime));
+                    if (MainScriptByInterval != null)
+                    {
+                        return MainScriptByInterval(startTime, endTime);
+                    }
                     return MainScript();
                 }
                 ProbeCalls++;
+                ProbeIntervals.Add(new KeyValuePair<DateTime, DateTime>(startTime, endTime));
                 return ProbeScript();
             }
 
