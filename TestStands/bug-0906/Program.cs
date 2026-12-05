@@ -512,8 +512,8 @@ namespace Bug0906Red
             FireErrors(1);
             Thread.Sleep(300);
             int threadsBefore = Threads();
-            int callsBefore = SeamCalls;
             SetSeam(SeamMode.Sleep, 200);
+            int callsBefore = SeamCalls;
 
             Stopwatch watch = Stopwatch.StartNew();
             FireErrors(1000);
@@ -521,7 +521,6 @@ namespace Bug0906Red
             PingUi(1500);
             Drain(5000);
             int threadsAfter = Threads();
-            SetSeam(SeamMode.Noop);
 
             if (watch.ElapsedMilliseconds > 30000)
             {
@@ -538,7 +537,10 @@ namespace Bug0906Red
                 throw new TestFail("beep request never reached the pump seam", false);
             }
 
-            return $"storm 1000 in {watch.ElapsedMilliseconds} ms, UI ping ok, threads +{threadsAfter - threadsBefore}, seam calls {SeamCalls - callsBefore}";
+            int stormCalls = SeamCalls;
+            SetSeam(SeamMode.Noop);
+
+            return $"storm 1000 in {watch.ElapsedMilliseconds} ms, UI ping ok, threads +{threadsAfter - threadsBefore}, seam calls {stormCalls - callsBefore}";
         }
 
         private static string TestT2StuckPumpCoalesce()
