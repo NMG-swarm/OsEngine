@@ -34,6 +34,9 @@ namespace OsEngine.Market.Servers
 
             _pathName = @"Data" + @"\" + server.ServerNameUnique + @"Trades";
 
+            // LoadTick can seed the save state from the calling thread right after this constructor
+            _tradeSaveInfo = new List<TradeSaveInfo>();
+
             Thread saver = new Thread(TickSaverSpaceInOneFile);
             saver.CurrentCulture = new CultureInfo("RU-ru");
             saver.IsBackground = false;
@@ -98,8 +101,6 @@ namespace OsEngine.Market.Servers
         /// </summary>
         private void TickSaverSpaceInOneFile()
         {
-            _tradeSaveInfo = new List<TradeSaveInfo>();
-
             if (!Directory.Exists(_pathName))
             {
                 Directory.CreateDirectory(_pathName);
@@ -143,7 +144,7 @@ namespace OsEngine.Market.Servers
                         allTrades != null && Thread.CurrentThread.Name != "deleteThread" && i1 < allTrades.Length;
                         i1++)
                     {
-                        // AServer replaces the whole list on trade-memory trim; the snapshot keeps the walk consistent
+                        // AServer swaps the list object on trade-memory trim; the snapshot is stable across slot swaps
                         List<Trade> trades = allTrades[i1];
 
                         if (trades.Count == 0)
@@ -176,14 +177,24 @@ namespace OsEngine.Market.Servers
                         DateTime savedTime = tradeInfo.LastSaveObjectTime;
                         int savedMicro = tradeInfo.LastSaveMicroSeconds;
 
-                        // head trims shift positions at any moment, so the already saved boundary is found by time
+                        if (savedTime > trades[trades.Count - 1].Time)
+                        {
+                            SendNewLogMessage("TickSaver. Saved watermark is newer than the newest trade in memory, "
+                                + trades[0].SecurityNameCode, LogMessageType.Warning);
+                        }
+
+                        // trades arrive in time order and head trims remove only the oldest, positions keep arrival order
                         int start = 0;
                         if (savedTime != DateTime.MinValue)
                         {
                             for (int j = trades.Count - 2; j >= 0; j--)
                             {
-                                if (trades[j].Time < savedTime
-                                    || (trades[j].Time == savedTime && trades[j].MicroSeconds <= savedMicro))
+                                // an unsaved trade keeps MicroSeconds at zero until the generator stamps it on write
+                                bool alreadySaved = trades[j].Time < savedTime
+                                    || (trades[j].Time == savedTime && trades[j].MicroSeconds <= savedMicro
+                                        && !(trades[j].MicroSeconds == 0 && savedMicro > 0));
+
+                                if (alreadySaved)
                                 {
                                     start = j + 1;
                                     break;
@@ -322,10 +333,10 @@ namespace OsEngine.Market.Servers
                             newList.Add(newTrade);
                         }
 
-                        // The append boundary is the last real file line, independent of the DaysToLoad window
+                        // The append boundary is the newest valid line by time, independent of the DaysToLoad window
                         DateTime lastSavedTime = DateTime.MinValue;
                         int lastSavedMicro = 0;
-                        for (int i2 = tradesInStr.Count - 1; i2 >= 0; i2--)
+                        for (int i2 = 0; i2 < tradesInStr.Count; i2++)
                         {
                             string savedLine = tradesInStr[i2];
 
@@ -351,9 +362,12 @@ namespace OsEngine.Market.Servers
                                 continue;
                             }
 
-                            lastSavedTime = savedTrade.Time;
-                            lastSavedMicro = savedTrade.MicroSeconds;
-                            break;
+                            // midnight-stamped parser lines must not pull the watermark back into the saved range
+                            if (savedTrade.Time >= lastSavedTime)
+                            {
+                                lastSavedTime = savedTrade.Time;
+                                lastSavedMicro = savedTrade.MicroSeconds;
+                            }
                         }
 
                         if (_tradeSaveInfo.Find(s => s.NameSecurity == nameSecurity) == null)
@@ -461,7 +475,7 @@ namespace OsEngine.Market.Servers
         public string LastTradeId;
 
         /// <summary>
-        /// last stored index
+        /// last stored index, not used by the saver
         /// </summary>
         public int LastSaveIndex;
     }
