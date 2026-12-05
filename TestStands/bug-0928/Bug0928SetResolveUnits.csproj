@@ -24,5 +24,9 @@
     <Reference Include="OsEngine">
       <HintPath>$(OsEngineDll)</HintPath>
     </Reference>
+    <!-- OsEngine loads Newtonsoft.Json in its ctor; the entry must be Private=true so it lands in deps.json and the app dir. -->
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>..\..\..\..\OsEngine\project\OsEngine\bin\Debug\Newtonsoft.Json.dll</HintPath>
+    </Reference>
   </ItemGroup>
 </Project>
