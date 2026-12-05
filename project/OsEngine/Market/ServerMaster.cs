@@ -1269,7 +1269,14 @@ namespace OsEngine.Market
                 }
                 catch (Exception error)
                 {
-                    LogMessageEvent?.Invoke(error.ToString(), LogMessageType.Error);
+                    try
+                    {
+                        LogMessageEvent?.Invoke(error.ToString(), LogMessageType.Error);
+                    }
+                    catch (Exception logError)
+                    {
+                        System.Diagnostics.Debug.WriteLine("ServerMaster auto-connection log error: " + logError + " | original: " + error);
+                    }
                 }
             }
         }
