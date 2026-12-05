@@ -1,0 +1,12 @@
+bin/
+obj/
+redpin/
+hazpin/
+bug0928_us/
+sandbox_u2/
+sandbox_u5/
+Logs/
+*-b0928-units-*.txt
+result*.json
+RED-PIN.txt
+GREEN-PIN.txt
