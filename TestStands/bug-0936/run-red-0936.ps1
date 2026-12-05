@@ -156,10 +156,10 @@ $pinRef = (Get-FileHash $pinnedDll -Algorithm SHA256).Hash
 if ($hbHash -ne $pinRef) { throw "sha-gate: harness OsEngine.dll ($hbHash) != pinned ($pinRef)" }
 Log "HARNESS_OSENGINE_SHA256=$($hbHash.ToLower()) gate=ok"
 
-Log "== 5. run matrix A,B,C,R7,R8,D,E,X + guards G1,G2 (profile=$Profile, runs=$Runs) =="
+Log "== 5. run matrix A,B,C,R7,R8,D,E,X,B1 + guards G1,G2 (profile=$Profile, runs=$Runs) =="
 $expect = $null
-if ($Profile -eq 'red')   { $expect = @{A='FAIL';B='FAIL';C='FAIL';R7='FAIL';R8='FAIL';D='FAIL';E='FAIL';X='FAIL';G1='PASS';G2='PASS'} }
-if ($Profile -eq 'green') { $expect = @{A='PASS';B='PASS';C='PASS';R7='PASS';R8='PASS';D='PASS';E='PASS';X='PASS';G1='PASS';G2='PASS'} }
+if ($Profile -eq 'red')   { $expect = @{A='FAIL';B='FAIL';C='FAIL';R7='FAIL';R8='FAIL';D='FAIL';E='FAIL';X='FAIL';G1='PASS';G2='PASS';B1='PASS'} }
+if ($Profile -eq 'green') { $expect = @{A='PASS';B='PASS';C='PASS';R7='PASS';R8='PASS';D='PASS';E='PASS';X='PASS';G1='PASS';G2='PASS';B1='PASS'} }
 
 $matrixShas = @()
 for ($run = 1; $run -le $Runs; $run++) {
@@ -170,7 +170,7 @@ for ($run = 1; $run -le $Runs; $run++) {
     foreach ($l in $main.Lines) {
         if ($l -match '^ROW [A-Z0-9]+ (PASS|FAIL|ERROR) ') { $rows += $l }
     }
-    if ($rows.Count -ne 10) { throw "matrix run $run has $($rows.Count) rows, expected 10" }
+    if ($rows.Count -ne 11) { throw "matrix run $run has $($rows.Count) rows, expected 11" }
     $mismatch = @()
     foreach ($r in $rows) {
         $parts = $r.Split(' ')

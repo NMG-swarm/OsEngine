@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- bug-0936 (BUG-0936) units: ServerTickStorage positional LastSaveIndex vs AServer trade-memory trim
-       (RED stage, TZ v3: 8 FAIL cases incl. R7/R8 + 2 harness-fidelity guards).
+       (RED stage, TZ v3: 8 FAIL cases incl. R7/R8 + 2 harness-fidelity guards + B1 regression anchor).
         Canon: run-red-0938.ps1 shape (worktree engine-gate, vendor-gate vs tracked blob, redpin freeze,
         deps-seeded harness bin, sha-gates). Test type is new: no inheritance from foreign stand types.
         Default HintPath is the worktree build output; run-red-0936.ps1 always overrides OsEngineDll

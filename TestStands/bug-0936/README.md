@@ -28,8 +28,11 @@ immutable `redpin/` freeze + sha-gates, deps-seeded harness bin, MATRIX_SHA dete
 | X  | trim slot-swap (:1863) hammered during saver access | AOORE spam caught at :208 (site :178..:191 in OBS) |
 | G1 | guard: no trim, 3 cycles | PASS on RED: 102 lines, each once, last held |
 | G2 | guard: microsecond generator across seed | PASS on RED: steps 10..390 monotone |
+| B1 | regression anchor: hold-back inside the watermark second (Micro=0), then live trades | FAIL on fix tip before the rework (id7 silently lost); PASS on RED pin (master wrote positionally) |
 
 Timing: all cases run concurrently; the production saver cycle is 15 s, so the matrix wall is ~70 s.
+The matrix has 11 rows since the review-20261205-019 rework; the historical 10-row RED control
+(a38ba807...) belongs to the pre-B1 Program.cs at 9f5f53d3d and is only reproduced from that revision.
 
 ## Memory gate (owner ban on memory-exhaustion runs, tr#572)
 

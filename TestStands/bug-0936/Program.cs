@@ -77,6 +77,7 @@ namespace Bug0936TickSaverUnits
                 new Case("X",  64), // trim slot-swap race during saver access -> AOORE in catch :208
                 new Case("G1", 50), // guard: no trim, 3 cycles, each line exactly once, hold-back kept
                 new Case("G2", 24), // guard: microsecond generator across seed monotone by 10
+                new Case("B1", 64), // regression anchor: hold-back inside the watermark second must be written later
             };
             foreach (Case c in cases) c.Dir = Path.Combine(baseDir, "Data", c.Id + "Trades");
             foreach (Case c in cases)
@@ -193,6 +194,9 @@ namespace Bug0936TickSaverUnits
                 SetF(c.Storage, "_pathName", "Data\\" + c.Id + "Trades");
                 SetF(c.Storage, "_securities", new List<Security> { new Security { Name = sym } });
                 SetF(c.Storage, "DaysToLoad", c.Id == "R7" || c.Id == "R8" || c.Id == "D" ? 3 : 365);
+                // reflection-built storage skips the constructor, the harness provides the saver state
+                List<TradeSaveInfo> injected = new List<TradeSaveInfo>();
+                SetF(c.Storage, "_tradeSaveInfo", injected);
 
                 typeof(ServerTickStorage).GetEvent("LogMessageEvent").AddEventHandler(c.Storage,
                     new Action<string, LogMessageType>(delegate (string msg, LogMessageType tp)
@@ -212,10 +216,11 @@ namespace Bug0936TickSaverUnits
                 t0 = Clock.Elapsed.TotalSeconds;
                 th.Start();
 
-                // first thread statement assigns _tradeSaveInfo, then the 15s production sleep starts
-                double initDeadline = Clock.Elapsed.TotalSeconds + 3;
-                while (GetF<List<TradeSaveInfo>>(c.Storage, "_tradeSaveInfo") == null && Clock.Elapsed.TotalSeconds < initDeadline) Thread.Sleep(50);
-                if (GetF<List<TradeSaveInfo>>(c.Storage, "_tradeSaveInfo") == null) { Verdict(c, "ERROR", "saver thread not initialized"); return; }
+                // builds that assign _tradeSaveInfo in the thread body swap the injected reference right after start
+                double initDeadline = Clock.Elapsed.TotalSeconds + 0.4;
+                while (ReferenceEquals(GetF<List<TradeSaveInfo>>(c.Storage, "_tradeSaveInfo"), injected)
+                    && Clock.Elapsed.TotalSeconds < initDeadline) Thread.Sleep(5);
+                if (GetF<List<TradeSaveInfo>>(c.Storage, "_tradeSaveInfo") == null) { Verdict(c, "ERROR", "saver state lost"); return; }
 
                 double tl0 = Clock.Elapsed.TotalSeconds;
                 c.Storage.LoadTick();
@@ -237,6 +242,7 @@ namespace Bug0936TickSaverUnits
                     case "E": sched = SetupE(c, arr, file, t0); break;
                     case "G1": sched = SetupPlain(c, arr, t0); break;
                     case "G2": sched = SetupG2(c, arr, preset, t0); break;
+                    case "B1": sched = SetupB1(c, arr, t0); break;
                     case "X": sched = SetupX(c, arr, file, t0); break;
                     default: sched = new List<Sched>(); break;
                 }
@@ -273,6 +279,7 @@ namespace Bug0936TickSaverUnits
                     case "X": EvalX(c, file); break;
                     case "G1": EvalG1(c, file); break;
                     case "G2": EvalG2(c, file); break;
+                    case "B1": EvalB1(c, file); break;
                 }
             }
             catch (Exception e)
@@ -503,6 +510,24 @@ namespace Bug0936TickSaverUnits
             return sched;
         }
 
+        static List<Sched> SetupB1(Case c, List<Trade>[] arr, double t0)
+        {
+            // cold start: the last same-second trade (id7) is held back with MicroSeconds=0, later live trades must flush it
+            DateTime secondA = new DateTime(2026, 12, 5, 12, 0, 0);
+            List<Sched> sched = new List<Sched>();
+            List<Trade> list = new List<Trade>();
+            for (int i = 0; i < 8; i++) list.Add(Mk(c.Id + "SYM", secondA, i, 0));
+            sched.Add(new Sched(t0 + 2, () =>
+            {
+                arr[0] = list;
+                c.Obs.Add("alltrades=8 same-second micro0");
+            }));
+            sched.Add(new Sched(t0 + 18, () => { list.Add(Mk(c.Id + "SYM", secondA.AddMinutes(1), 8, 0)); c.Obs.Add("add8"); }));
+            sched.Add(new Sched(t0 + 34, () => { list.Add(Mk(c.Id + "SYM", secondA.AddMinutes(2), 9, 0)); c.Obs.Add("add9"); }));
+            sched.Add(new Sched(t0 + 50, () => { list.Add(Mk(c.Id + "SYM", secondA.AddMinutes(3), 10, 0)); c.Obs.Add("add10"); }));
+            return sched;
+        }
+
         static List<Sched> SetupX(Case c, List<Trade>[] arr, string file, double t0)
         {
             // Many tickers x (gate :173 read -> seed :178 read) gaps per wake pass turn the
@@ -676,6 +701,24 @@ namespace Bug0936TickSaverUnits
                 + " micro_last=" + (micros.Count > 0 ? micros[micros.Count - 1] : -1) + " dups=" + dups);
             if (mono && dups == 0) Verdict(c, "PASS", "microsteps 10..390 monotone, no dups");
             else Verdict(c, "FAIL", "micro order broken or " + dups + " dups");
+        }
+
+        static void EvalB1(Case c, string file)
+        {
+            List<string> rows = ReadRows(file);
+            HashSet<int> seen = new HashSet<int>(rows.Select(Idx));
+            int missing = 0, first = -1;
+            for (int id = 0; id < 10; id++)
+            {
+                if (seen.Contains(id)) continue;
+                missing++;
+                if (first < 0) first = id;
+            }
+            int dups = DupCount(rows);
+            c.Obs.Add("file_lines=" + rows.Count + " missing0_9=" + missing + " first_missing=" + first + " dups=" + dups + " errors=" + c.ErrorCount);
+            // id10 is the current hold-back by design; wake t0+60 must have flushed ids 0..9
+            if (missing == 0 && dups == 0) Verdict(c, "PASS", "hold-back flushed by a later cycle, ids 0..9 present once");
+            else Verdict(c, "FAIL", missing + " of ids 0..9 missing (first=" + first + "), dups=" + dups);
         }
 
         // ---------------- helpers ----------------
