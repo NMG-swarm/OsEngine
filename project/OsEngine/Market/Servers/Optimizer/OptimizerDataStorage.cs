@@ -464,12 +464,13 @@ namespace OsEngine.Market.Servers.Optimizer
 
         private void CheckSet()
         {
-            if (!Directory.Exists(@"Data"))
+            string dataPath = ResolveSetPath(@"Data");
+            if (!Directory.Exists(dataPath))
             {
-                Directory.CreateDirectory(@"Data");
+                Directory.CreateDirectory(dataPath);
             }
 
-            string[] folders = Directory.GetDirectories(@"Data" + @"\");
+            string[] folders = Directory.GetDirectories(dataPath + @"\");
 
             if (folders.Length == 0)
             {
@@ -480,16 +481,16 @@ namespace OsEngine.Market.Servers.Optimizer
 
             for (int i = 0; i < folders.Length; i++)
             {
-                string pathCurrent = folders[i];
+                string folderName = Path.GetFileName(folders[i]);
 
-                if (pathCurrent.Contains("Set_") == false)
+                if (folderName.Contains("Set_") == false)
                 {
                     continue;
                 }
 
-                if (pathCurrent.Split('_').Length == 2)
+                if (folderName.Split('_').Length == 2)
                 {
-                    string setName = pathCurrent.Split('_')[1];
+                    string setName = folderName.Split('_')[1];
 
                     sets.Add(setName);
                     SendLogMessage(OsLocalization.Market.Label244 + ": " + setName, LogMessageType.System);
@@ -502,6 +503,15 @@ namespace OsEngine.Market.Servers.Optimizer
             }
 
             Sets = sets;
+        }
+
+        private string ResolveSetPath(string configured)
+        {
+            if (string.IsNullOrWhiteSpace(configured) || Path.IsPathRooted(configured))
+            {
+                return configured;
+            }
+            return Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, configured));
         }
 
         public void SetNewSet(string setName)
@@ -660,11 +670,13 @@ namespace OsEngine.Market.Servers.Optimizer
 
                 if (_sourceDataType == TesterSourceDataType.Set && !string.IsNullOrWhiteSpace(_activeSet))
                 {
-                    if (!Directory.Exists(_activeSet))
+                    string activeSetPath = ResolveSetPath(_activeSet);
+                    if (!Directory.Exists(activeSetPath))
                     {
+                        SendLogMessage(OsLocalization.ConvertToLocString("Eng:Optimizer - data set folder not found._Ru:Оптимизатор - каталог набора данных не найден_") + " " + activeSetPath, LogMessageType.Error);
                         return;
                     }
-                    string[] directories = Directory.GetDirectories(_activeSet);
+                    string[] directories = Directory.GetDirectories(activeSetPath);
 
                     if (directories.Length == 0)
                     {
@@ -732,7 +744,7 @@ namespace OsEngine.Market.Servers.Optimizer
 
                 for (int i = 0; i < directories.Length; i++)
                 {
-                    string name = directories[i].Split('\\')[3];
+                    string name = Path.GetFileName(directories[i]);
 
                     if (name == "MarketDepth" &&
                         (_typeTesterData == TesterDataType.MarketDepthAllCandleState ||
@@ -1823,7 +1835,8 @@ namespace OsEngine.Market.Servers.Optimizer
 
             if (array == null)
             {
-                array = LoadSecurityDopSettings(_activeSet + "\\SecuritiesSettings.txt");
+                string activeSetPath = ResolveSetPath(_activeSet);
+                array = LoadSecurityDopSettings(activeSetPath + "\\SecuritiesSettings.txt");
             }
 
             for (int i = 0; array != null && i < array.Count; i++)
@@ -1961,7 +1974,8 @@ namespace OsEngine.Market.Servers.Optimizer
                 {
                     return;
                 }
-                pathToSettings = _activeSet + "\\SecuritiesSettings.txt";
+                string activeSetPath = ResolveSetPath(_activeSet);
+                pathToSettings = activeSetPath + "\\SecuritiesSettings.txt";
             }
             else
             {
