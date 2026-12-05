@@ -2094,11 +2094,27 @@ namespace OsEngine.OsData
 
                 pie.LastTailProbeDate = DateTime.Today;
 
-                List<Candle> probe =
-                    server.GetCandleDataToSecurity(
-                        id, SecClass, timeFrameBuilder,
-                        lastStart + timeFrameBuilder.TimeFrameTimeSpan, realEnd,
-                        lastStart + timeFrameBuilder.TimeFrameTimeSpan, false);
+                List<Candle> probe;
+                try
+                {
+                    probe =
+                        server.GetCandleDataToSecurity(
+                            id, SecClass, timeFrameBuilder,
+                            lastStart + timeFrameBuilder.TimeFrameTimeSpan, realEnd,
+                            lastStart + timeFrameBuilder.TimeFrameTimeSpan, false);
+                }
+                catch (Exception error)
+                {
+                    // A throwing probe is the same transport failure as a null answer: refund policy repeats verbatim.
+                    pie.LastProbeNullAt = DateTime.Now;
+                    pie.LastTailProbeDate = DateTime.MinValue;
+                    pie.CountTriesToLoadSet = pie.CountTriesToLoadSet - 1;
+                    SendNewLogMessage("Tail probe failed (exception). sec: " + id + " " + SecName + " , tf: " + TimeFrame +
+                        " , start: " + lastStart.ToString() + " , end: " + realEnd.ToString() +
+                        " , reason: " + error.Message, LogMessageType.System);
+
+                    return;
+                }
 
                 // A null answer is transport failure: the calendar cooldown must not start and the try is refunded.
                 if (probe == null)
