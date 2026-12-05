@@ -5,13 +5,17 @@
 # RED runs against the immutable dll copy under .\redpin (frozen on first run, sha-gated
 # against every rebuild and against the harness app dir).
 # usage:
-#   RED:   powershell -File run-red-0927.ps1                                        # mode red, engine == base
-#   GREEN: powershell -File run-red-0927.ps1 -Revision fix/bug-0927 -Mode green    # only after the fix commit
+#   RED:   powershell -File run-red-0927.ps1                                        # mode red, engine == base, pin-gated
+#   GREEN (PR form): powershell -File run-red-0927.ps1 -Mode green -Branch fix/bug-0927-pr `
+#            -Worktree <wt-bug-0927-green> -Revision <pr-base sha> -PrBase origin/master
 param(
     [string]$Clone = 'C:\Users\Worker\source\repos\nmg\NMG.App\bin\Debug\Deploy\dcc52e861654429a967857c25969a179\App\OsEngine',
     [string]$Revision = '3a0090d755d42001702a37867c45cb951e5c3667',
     [string]$Worktree = 'C:\Users\Worker\source\repos\nmg\NMG.App\bin\Debug\Deploy\dcc52e861654429a967857c25969a179\App\Fixer\Artifacts\Worktrees\wt-bug-0927-tests',
     [string]$Mode = 'red',
+    [string]$Branch = 'fix/bug-0927',
+    [string]$PrBase = 'origin/master',
+    [switch]$SkipEngineBuild,
     [string]$OutLog = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -33,17 +37,40 @@ $ErrorActionPreference = 'Continue'
 git -C $Worktree restore . 2>&1 | Out-Null
 $ErrorActionPreference = $prevEap
 $wtBranch = (git -C $Worktree rev-parse --abbrev-ref HEAD).Trim()
-if ($wtBranch -ne 'fix/bug-0927') { throw "worktree branch $wtBranch != fix/bug-0927" }
+if ($wtBranch -ne $Branch) { throw "worktree branch $wtBranch != $Branch" }
 if ($Mode -eq 'red') {
     $engDiff = git -C $Worktree diff --name-only $Revision -- project/
     if ($LASTEXITCODE -ne 0) { throw "engine-gate diff failed RC=$LASTEXITCODE" }
     $engUntracked = git -C $Worktree ls-files --others --exclude-standard -- project/ | Where-Object { $_ -notmatch '^(project/OsEngine/(bin|obj)/|project/.*\.dll$)' -and $_ -notmatch '/(bin|obj)/' }
     if ($engDiff) { throw "engine-gate: project/ differs from RED base:`n$engDiff" }
     if ($engUntracked) { throw "engine-gate: untracked sources under project/:`n$engUntracked" }
+} else {
+    # PR-form gate: exactly one file, one changed line vs the PR base, fixed line in place
+    $files = @(git -C $Worktree diff --name-only ($PrBase + '...HEAD'))
+    if ($files.Count -ne 1 -or $files[0] -ne 'project/OsEngine/Market/Servers/AServer.cs') { throw "PR-form gate: diff files: $($files -join ', ')" }
+    $patch = git -C $Worktree diff --unified=0 ($PrBase + '...HEAD')
+    $minus = @($patch | Where-Object { $_ -match '^-' -and $_ -notmatch '^--- ' })
+    $plus = @($patch | Where-Object { $_ -match '^\+' -and $_ -notmatch '^\+\+\+ ' })
+    if ($minus.Count -ne 1 -or $plus.Count -ne 1) { throw "PR-form gate: changed lines $($minus.Count)/$($plus.Count)" }
+    Log "PR_DIFF_STAT: 1 file, 1 line ($($minus[0].Substring(0, [Math]::Min(40, $minus[0].Length))) -> $($plus[0].Substring(0, [Math]::Min(40, $plus[0].Length))))"
+    if (-not ($plus[0] -match 'GetRange\(curTrades\.Count - 100, 100\)')) { throw "PR-form gate: plus line is not the fix" }
 }
 Log "engine-gate=ok branch=$wtBranch HEAD=$((git -C $Worktree rev-parse HEAD).Trim()) base=$Revision"
 
-Log "== 2. OsEngine build (no-incremental, nodeReuse off; VCS revision stripped for commit-independent pin) =="
+$redDllPath = Join-Path (Join-Path $PSScriptRoot 'redpin') 'OsEngine.dll'
+$engineBin = Join-Path $Worktree 'project\OsEngine\bin\Debug'
+if ($Mode -eq 'red' -and $SkipEngineBuild) {
+    # deterministic engine build is per-HEAD state-dependent; the frozen pin (3a0090d base) is the truth
+    Log "== 2-4 skipped: existing immutable RED pin used (SkipEngineBuild) =="
+    if (-not (Test-Path $redDllPath)) { throw 'skip-build: redpin missing' }
+    $builtHash = (Get-FileHash $redDllPath -Algorithm SHA256).Hash
+    Log "PIN_SHA256=$($builtHash.ToLower())"
+    $pinTxt0 = Join-Path $PSScriptRoot 'RED-PIN.txt'
+    if ((Test-Path $pinTxt0) -and ((Get-Content $pinTxt0 -First 1).Trim() -ne $builtHash.ToLower())) { throw 'skip-build: RED-PIN.txt != redpin file' }
+    Log "REDPIN_SHA256=$($builtHash.ToLower()) gate=ok (sha matches RED-PIN.txt)"
+    $pinnedDll = $redDllPath
+} else {
+Log "== 2. OsEngine build (clean obj, no-incremental, nodeReuse off; VCS revision stripped for commit-independent pin) =="
 $proj = Join-Path $Worktree 'project\OsEngine\OsEngine.csproj'
 $engineBin = Join-Path $Worktree 'project\OsEngine\bin\Debug'
 $built = Join-Path $engineBin 'OsEngine.dll'
@@ -101,6 +128,7 @@ if ($Mode -eq 'red') {
         Log "redpin-gate=ok (rebuild reproduces the pinned bytes)"
     }
     $pinnedDll = $redDll
+}
 }
 
 Log "== 5. build harness against pinned dll =="

@@ -13,9 +13,13 @@
 // Enqueue without prefill would not reproduce the freeze and is not used here).
 // Matrix: L1 liveness gate (abort, never a RED claim); T1/T2 are the two approved RED
 // oracles (fresh-tail kept, second batch slides); T4/T5 and L1 are lock-in guards PASS on
-// both sides; T6 is the GREEN window-content oracle, SKIP until the fix build.
-// Mode "red" (pin 3a0090d75): exit 0 only when FAILs are exactly T1,T2.
-// Mode "green" (fix build, run at code stage): exit 0 when every test incl. T6 PASSes.
+// both sides; T6 is the GREEN window-content oracle, SKIP until the fix build; T7 first-trim
+// window == ticks 2..101; G1 trim=false growth + live-toggle discriminator (off-gate fresh
+// tail always, on-gate fresh tail only on the fixed form); B2 unpaced 151-tick batch keeps
+// newest; XS security A buffer keeps its newest trade while security B streams, then stays
+// byte-stable.
+// Mode "red" (pin 3a0090d75): exit 0 only when FAILs are exactly T1,T2,T7,G1,B2,XS.
+// Mode "green" (fix build / PR form): exit 0 when every test incl. T6/T7/G1/B2/XS PASSes.
 // Exit: 0 = expected matrix for the active mode confirmed, 1 = mismatch, 3 = harness error.
 // Local harness, never goes to PR.
 using System;
@@ -39,11 +43,13 @@ namespace Bug0927TradeTrimUnits
 {
     internal static class Program
     {
-        // Approved RED matrix (Reviews/review-20261205-009): fresh-tail loss and freeze.
-        private static readonly HashSet<string> ExpectedRed = new HashSet<string> { "T1", "T2" };
+        // Approved RED matrix (Reviews/review-20261205-009) plus ODT G1-G3 gaps (plan-20261205-013):
+        // T1/T2 fresh-tail loss and freeze; T7 first-trim boundary == ticks 2..101; G1 off-gate growth +
+        // live-toggle discriminator to :1862; B2 unpaced >100 batch loses newest; XS cross-security tail.
+        private static readonly HashSet<string> ExpectedRed = new HashSet<string> { "T1", "T2", "T7", "G1", "B2", "XS" };
 
         // Matrix order is fixed; L1 runs first and aborts with exit 3 when the штатный path is dead.
-        private static readonly string[] OrderedRows = { "P0", "L1", "T1", "T2", "T4", "T5", "T6" };
+        private static readonly string[] OrderedRows = { "P0", "L1", "T1", "T2", "T4", "T5", "T6", "T7", "G1", "B2", "XS" };
 
         private static readonly List<string> Matrix = new List<string>();
 
@@ -66,6 +72,14 @@ namespace Bug0927TradeTrimUnits
         private static volatile bool _watchdogStop;
 
         private static Host _shared;
+
+        private static Host _g3;
+
+        private static Host _g1;
+
+        private static Host _b2;
+
+        private static Host _xs;
 
         private static decimal _lastPriceAfterPhase1;
 
@@ -196,6 +210,75 @@ namespace Bug0927TradeTrimUnits
                         }
                         Check(ok, "content == ticks 101..200 (sliding window)", CountText(window));
                     });
+
+                    _g3 = new Host();
+                    Run("T7", "G3 exact-101 oracle: first trim (tick 101) yields window == supplied ticks 2..101", delegate ()
+                    {
+                        StartHost(_g3);
+                        Feed(_g3, 101);
+                        AssertLogSilence(_g3);
+                        List<Trade> window = Window(_g3);
+                        bool countOk = window != null && window.Count == 100;
+                        Check(countOk, "first trim pins window at 100", CountText(window));
+                        bool contentOk = countOk && ContentEquals(window, 2, 101);
+                        Check(contentOk, "first trim window == ticks 2..101 (newest kept, oldest dropped)", ContentText(window));
+                    });
+
+                    _g1 = new Host();
+                    Run("G1", "ODT G1: trim=false grows past 100; live-toggle on caps at 100; fresh tail only on fixed form (attribution to :1862)", delegate ()
+                    {
+                        StartHost(_g1);
+                        SetTrim(_g1, false);
+                        Feed(_g1, 150);
+                        AssertLogSilence(_g1);
+                        List<Trade> off = Window(_g1);
+                        Check(off != null && off.Count == 150 && off[off.Count - 1].Price == Price(150),
+                            "off-gate: window grows to 150, newest in tail", TailText(off));
+                        SetTrim(_g1, true);
+                        Feed(_g1, 1);
+                        List<Trade> on = Window(_g1);
+                        Check(on != null && on.Count == 100, "live-toggle on: window returns to cap 100", TailText(on));
+                        Check(on != null && on.Count == 100 && on[on.Count - 1].Price == Price(151),
+                            "trimmed tail == freshest tick 151", TailText(on));
+                        Console.WriteLine("EVIDENCE g1_off_tail=" + TailText(off) + " g1_on_tail=" + TailText(on)
+                            + " supplied=" + Price(151));
+                    });
+
+                    _b2 = new Host();
+                    Run("B2", "ODT G2a: unpaced burst of 151 ticks (post-pause arrival) keeps newest in tail", delegate ()
+                    {
+                        StartHost(_b2);
+                        FeedBurst(_b2, SecurityName, 151, 100m, 0d);
+                        AssertLogSilence(_b2);
+                        List<Trade> window = Window(_b2);
+                        Check(window != null && window.Count > 0 && window[window.Count - 1].Price == Price(151),
+                            "burst tail == tick 151 (newest survives the trim)", TailText(window));
+                        Console.WriteLine("EVIDENCE b2_window=" + TailText(window) + " supplied_tail=" + Price(151));
+                    });
+
+                    _xs = new Host();
+                    Run("XS", "ODT G2b: security A buffer keeps newest trade and stays stable while security B streams (trim loop visits all _allTrades)", delegate ()
+                    {
+                        StartHost(_xs);
+                        SetTrim(_xs, false);
+                        FeedBurst(_xs, SecurityName, 150, 100m, 0d);
+                        SetTrim(_xs, true);
+                        FeedSec(_xs, "SECB0927", 8, 200m, 2000d);
+                        AssertLogSilence(_xs);
+                        List<Trade> a = Window(_xs, SecurityName);
+                        Check(a != null && a.Count == 100, "A capped at 100 once B dequeues start", CountText(a));
+                        Check(a != null && a.Count == 100 && a[a.Count - 1].Price == Price(150),
+                            "A tail keeps A's newest trade 150 (not eaten by B-triggered trim)", TailText(a));
+                        List<string> snap = Snapshot(Window(_xs, SecurityName));
+                        FeedSec(_xs, "SECB0927", 25, 200m, 2000d);
+                        List<Trade> after = Window(_xs, SecurityName);
+                        Check(SnapshotsEqual(snap, Snapshot(after)),
+                            "A buffer byte-stable across further B traffic once capped at 100", TailText(after));
+                        List<Trade> b = Window(_xs, "SECB0927");
+                        Check(b != null && b.Count == 33 && b[b.Count - 1].Price == 200m + (150 + 33) * 0.01m,
+                            "B streams normally through the shared trim loop", TailText(b));
+                        Console.WriteLine("EVIDENCE xs_a_tail=" + TailText(after) + " xs_b_tail=" + TailText(b));
+                    });
                 }
                 catch (Exception error)
                 {
@@ -206,13 +289,13 @@ namespace Bug0927TradeTrimUnits
                 }
                 finally
                 {
-                    if (_shared != null && _shared.Server != null)
+                    Host[] hosts = new Host[] { small, _shared, _g3, _g1, _b2, _xs };
+                    for (int i = 0; i < hosts.Length; i++)
                     {
-                        _shared.Server.IsDeleted = true;
-                    }
-                    if (small.Server != null)
-                    {
-                        small.Server.IsDeleted = true;
+                        if (hosts[i] != null && hosts[i].Server != null)
+                        {
+                            hosts[i].Server.IsDeleted = true;
+                        }
                     }
                 }
 
@@ -407,17 +490,18 @@ namespace Bug0927TradeTrimUnits
 
         private static void Feed(Host host, int count)
         {
+            FeedSec(host, SecurityName, count, 100m, 0d);
+        }
+
+        // Paced per-security supply: every tick is drained before the next one, so the
+        // dequeue-side trim observes the append one by one.
+        private static void FeedSec(Host host, string sec, int count, decimal priceBase, double timeBaseSec)
+        {
             for (int i = 0; i < count; i++)
             {
-                int tick = host.Fed + 1;
-                Trade trade = new Trade();
-                trade.SecurityNameCode = SecurityName;
-                trade.Price = Price(tick);
-                trade.Time = BaseTime.AddSeconds(tick);
-                trade.Volume = 1m;
-                trade.MicroSeconds = tick * 1000;
-                host.Fed = tick;
-                host.Stub.RaiseNewTrade(trade);
+                int seq = host.Fed + 1;
+                host.Fed = seq;
+                RaiseTrade(host, sec, seq, priceBase, timeBaseSec);
                 // Paced 1:1: the dequeue-side trim must observe Count == 101 exactly.
                 bool drained = SpinWait.SpinUntil(delegate ()
                 {
@@ -426,11 +510,51 @@ namespace Bug0927TradeTrimUnits
                 }, 15000);
                 if (!drained)
                 {
-                    throw new TimeoutException("live drain timeout after tick " + tick
+                    throw new TimeoutException("live drain timeout after seq " + seq
                         + " processed=" + host.Processed + " fed=" + host.Fed);
                 }
                 Thread.Sleep(SettleMs);
             }
+        }
+
+        // Unpaced arrival burst (post-non-trading-pause mode): all trades are raised at once,
+        // the dequeue thread ingests them in chunks and the trim fires mid- or post-batch.
+        private static void FeedBurst(Host host, string sec, int count, decimal priceBase, double timeBaseSec)
+        {
+            int start = host.Fed;
+            for (int i = 0; i < count; i++)
+            {
+                host.Fed = start + 1 + i;
+                RaiseTrade(host, sec, host.Fed, priceBase, timeBaseSec);
+            }
+            bool drained = SpinWait.SpinUntil(delegate ()
+            {
+                ConcurrentQueue<Trade> queue = Queue(host);
+                return Volatile.Read(ref host.Processed) >= host.Fed && queue != null && queue.Count == 0;
+            }, 20000);
+            if (!drained)
+            {
+                throw new TimeoutException("burst drain timeout processed=" + host.Processed + " fed=" + host.Fed);
+            }
+            Thread.Sleep(300);
+        }
+
+        private static void RaiseTrade(Host host, string sec, int seq, decimal priceBase, double timeBaseSec)
+        {
+            Trade trade = new Trade();
+            trade.SecurityNameCode = sec;
+            trade.Price = priceBase + seq * 0.01m;
+            trade.Time = BaseTime.AddSeconds(timeBaseSec + seq);
+            trade.Volume = 1m;
+            trade.MicroSeconds = seq * 1000;
+            host.Stub.RaiseNewTrade(trade);
+        }
+
+        // Production-shaped live parameter toggle (the UI checkbox path).
+        private static void SetTrim(Host host, bool value)
+        {
+            object param = GetFieldValue(host.Server, "_needToRemoveTradesFromMemory");
+            param.GetType().GetProperty("Value").SetValue(param, value, null);
         }
 
         // ---------- reflection / observation ----------
@@ -482,9 +606,75 @@ namespace Bug0927TradeTrimUnits
         // Re-fetch every time: the trim replaces the list reference under the gate.
         private static List<Trade> Window(Host host)
         {
+            return Window(host, SecurityName);
+        }
+
+        private static List<Trade> Window(Host host, string sec)
+        {
             Security security = new Security();
-            security.Name = SecurityName;
+            security.Name = sec;
             return host.Server.GetAllTradesToSecurity(security);
+        }
+
+        // Content check against the SEC0927 price encoding (ticks fromTick..toTick).
+        private static bool ContentEquals(List<Trade> window, int fromTick, int toTick)
+        {
+            if (window == null || window.Count != toTick - fromTick + 1)
+            {
+                return false;
+            }
+            for (int i = 0; i < window.Count; i++)
+            {
+                if (window[i].Price != Price(fromTick + i))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        // Detached snapshot: GetAllTradesToSecurity may hand out the live list reference.
+        private static List<string> Snapshot(List<Trade> window)
+        {
+            List<string> keys = new List<string>();
+            if (window == null)
+            {
+                return keys;
+            }
+            for (int i = 0; i < window.Count; i++)
+            {
+                keys.Add(window[i].Price.ToString() + "@" + window[i].Time.Ticks);
+            }
+            return keys;
+        }
+
+        private static bool SnapshotsEqual(List<string> a, List<string> b)
+        {
+            if (a == null || b == null || a.Count != b.Count)
+            {
+                return false;
+            }
+            for (int i = 0; i < a.Count; i++)
+            {
+                if (a[i] != b[i])
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static string ContentText(List<Trade> window)
+        {
+            if (window == null)
+            {
+                return "null";
+            }
+            if (window.Count == 0)
+            {
+                return "0/-";
+            }
+            return window.Count + "/" + window[0].Price + ".." + window[window.Count - 1].Price;
         }
 
         private static string CountText(List<Trade> window)
