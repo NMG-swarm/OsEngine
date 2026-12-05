@@ -229,6 +229,12 @@ namespace OsEngine.Market.Servers.Optimizer
             {
                 // ignored
             }
+
+            // A persisted empty set name reads back as ''; null keeps the startup reload trigger honest.
+            if (_activeSet == string.Empty)
+            {
+                _activeSet = null;
+            }
         }
 
         public void Save()
@@ -667,6 +673,7 @@ namespace OsEngine.Market.Servers.Optimizer
                 {
                     if (!Directory.Exists(_activeSet))
                     {
+                        SendLogMessage(OsLocalization.ConvertToLocString("Eng:Optimizer set folder does not exist. Select another set in Optimizer settings_Ru:Папка набора данных Оптимизатора не существует. Выберите другой набор в настройках Оптимизатора_") + " " + _activeSet, LogMessageType.Error);
                         return;
                     }
                     string[] directories = Directory.GetDirectories(_activeSet);
@@ -707,6 +714,10 @@ namespace OsEngine.Market.Servers.Optimizer
                         LoadMarketDepthFromFolder(_pathToFolder);
                     }
 
+                }
+                else if (_sourceDataType == TesterSourceDataType.Set)
+                { // Set without a selected folder is an incomplete configuration, so this reports System not Error
+                    SendLogMessage(OsLocalization.ConvertToLocString("Eng:Optimizer set is not selected. Select a set in Optimizer settings_Ru:Набор данных Оптимизатора не выбран. Выберите набор в настройках Оптимизатора_"), LogMessageType.System);
                 }
 
                 LoadSetSecuritiesTimeFrameSettings();
