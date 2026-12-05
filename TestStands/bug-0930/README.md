@@ -6,11 +6,24 @@ PR несёт только фикс `AServer.cs`.
 ## Покрытие
 
 P0 characterization (source-греп прямого `SystemSounds.Asterisk.Play()` в теле
-`MyTradesBeepThread` + IL-присутствие System.Media), T1 (блокирующий fake: входы ≤1,
-немедленный возврат, дельта потоков при удержании =1, имя потока TradeBeep),
-T2 (бросающий fake: журнал Error при уже освобождённом гейде, флаг=0, следующая
-попытка стартует), T3 (coalescing: повторы гасятся при удержании, ровно один
-проигрывательный вызов после освобождения).
+`MyTradesBeepThread`, инвертируется; IL-присутствие System.Media — smoke, не решающий:
+SystemSounds есть и через `Log.cs`, пин вакуумен).
+P0.1 positive-пин дефолта шва `TradeBeepAction = () => SystemSounds.Asterisk.Play();`
+(декларация поля). P0.2 positive-пин `TryStartTradeBeep(` в теле цикла (delete-mutation).
+P0.3 source-пин release-before-journal в `catch` вокруг `Thread.Start`.
+T1 (блокирующий fake: входы ≤1, немедленный возврат, дельта =1, GC warm-up до baseline),
+T2 (бросающий fake: Error при освобождённом гейде, retry), T2v (`TradeBeepAction = null`:
+гейд 0, журнал, retry), T3 (coalescing), T4 (single release: ре-ентраный бип держит гейд
+пока играет, третий запрос подавлен; fail = два одновременных игрока),
+T5 (crash-safety: бросающий подписчик журнала не рвёт поток TradeBeep, гейд уже 0, retry).
+`--tests a,b,c` — выбор подмножества для RED-анкорных прогонов.
+
+## RED-анкоры
+
+T4 обязан FAIL на `8f93339` (unconditional finally обнуляет чужой гейд):
+`red-anchor-T4-on-8f9333920-20261205.txt`.
+T5 обязан FAIL на `4a8c7a1` (нет обёртки журнала):
+`red-anchor-T5-on-4a8c7a1d4-20261205.txt` (UNHANDLED + стек `SendNewLogMessage → RunTradeBeep`).
 
 ## Пины
 

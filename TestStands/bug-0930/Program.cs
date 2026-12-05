@@ -53,6 +53,24 @@ namespace Bug0930Red
         private static int _gateAtLastErrorLog = -1;
         private static string _lastErrorType = "";
 
+        private static volatile bool _unhandledSeen;
+        private static volatile bool _t4Triggered;
+        private static string _tests = "all";
+
+        private const string T4ThrowMarker = "BUG0930_T4_THROW";
+        private const string T5ThrowMarker = "BUG0930_T5_THROW";
+        private const string T5SubscriberMarker = "BUG0930_T5_SUBSCRIBER_THROW";
+
+        private static int _t4Player2Calls;
+        private static readonly ManualResetEventSlim T4Player2Entered = new ManualResetEventSlim(false);
+        private static readonly ManualResetEventSlim T4Player2Hold = new ManualResetEventSlim(false);
+
+        private static readonly string[] DefaultTests =
+        {
+            "P0-characterization", "P0.1", "P0.2", "P0.3",
+            "T1", "T2", "T2v", "T3", "T4", "T5"
+        };
+
         private sealed class TestFail : Exception
         {
             public TestFail(string message) : base(message)
@@ -86,6 +104,11 @@ namespace Bug0930Red
                     _pinMode = args[i + 1];
                     i++;
                 }
+                else if (args[i] == "--tests")
+                {
+                    _tests = args[i + 1];
+                    i++;
+                }
             }
 
             if (string.IsNullOrEmpty(_engineBin) || !Directory.Exists(_engineBin))
@@ -105,7 +128,10 @@ namespace Bug0930Red
             };
 
             AppDomain.CurrentDomain.UnhandledException += (s, e) =>
+            {
+                _unhandledSeen = true;
                 Console.WriteLine("UNHANDLED|" + e.ExceptionObject);
+            };
             TaskScheduler.UnobservedTaskException += (s, e) =>
             {
                 Console.WriteLine("UNOBSERVED|" + e.Exception);
@@ -127,17 +153,18 @@ namespace Bug0930Red
                 "|trystart=" + (_tryStart != null));
 
             List<string> lines = new List<string>();
-            lines.Add(RunTest("P0-characterization", TestCharacterizationPin));
-            lines.Add(RunTest("T1", TestT1BlockingSingleFlight));
-            lines.Add(RunTest("T2", TestT2ThrowReleasesGate));
-            lines.Add(RunTest("T3", TestT3Coalescing));
+            string[] selected = _tests == "all"
+                ? DefaultTests
+                : _tests.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+            foreach (string name in selected)
+            {
+                string line = RunTest(name, TestCatalog(name));
+                lines.Add(line);
+                Console.WriteLine(line);
+            }
 
             int pass = lines.Count(l => l.Contains("|PASS|"));
             int fail = lines.Count(l => l.Contains("|FAIL|"));
-            foreach (string line in lines)
-            {
-                Console.WriteLine(line);
-            }
 
             Console.WriteLine();
             Console.WriteLine("=== bug-0930 MATRIX (base=35a89cdcc, pin-mode=" + _pinMode + ") ===");
@@ -152,6 +179,143 @@ namespace Bug0930Red
             int exit = fail == 0 ? 0 : 1;
             Console.WriteLine("EXIT=" + exit);
             return exit;
+        }
+
+        private static Func<string> TestCatalog(string name)
+        {
+            switch (name)
+            {
+                case "P0-characterization": return TestCharacterizationPin;
+                case "P0.1": return TestSeamDefaultPin;
+                case "P0.2": return TestLoopCallPin;
+                case "P0.3": return TestReleaseBeforeJournalPin;
+                case "T1": return TestT1BlockingSingleFlight;
+                case "T2": return TestT2ThrowReleasesGate;
+                case "T2v": return TestT2vNullSeam;
+                case "T3": return TestT3Coalescing;
+                case "T4": return TestT4SingleRelease;
+                case "T5": return TestT5CrashSafety;
+                default: throw new TestFail("unknown test " + name);
+            }
+        }
+
+        private static string ReadAserverSource()
+        {
+            if (string.IsNullOrEmpty(_aserverCsPath) || !File.Exists(_aserverCsPath))
+            {
+                throw new TestFail("--aserver-cs path to AServer.cs is required for the source pin");
+            }
+
+            return File.ReadAllText(_aserverCsPath);
+        }
+
+        private static string ExtractMethodBody(string text, string signature)
+        {
+            int start = text.IndexOf(signature, StringComparison.Ordinal);
+            if (start < 0)
+            {
+                throw new TestFail("definition not found in AServer.cs: " + signature);
+            }
+
+            int open = text.IndexOf('{', start);
+            int depth = 0;
+            for (int i = open; i < text.Length; i++)
+            {
+                if (text[i] == '{')
+                {
+                    depth++;
+                }
+                else if (text[i] == '}')
+                {
+                    depth--;
+                    if (depth == 0)
+                    {
+                        return text.Substring(open, i - open + 1);
+                    }
+                }
+            }
+
+            throw new TestFail("method body braces not balanced: " + signature);
+        }
+
+        // P0.1: positive pin on the seam default (assembly-wide IL token is vacuous via Log.cs).
+        private static string TestSeamDefaultPin()
+        {
+            string text = ReadAserverSource();
+            int decl = text.IndexOf("internal static Action TradeBeepAction", StringComparison.Ordinal);
+            if (decl < 0)
+            {
+                throw new TestFail("seam field declaration absent: internal static Action TradeBeepAction");
+            }
+
+            string line = text.Substring(decl, Math.Min(140, text.Length - decl));
+            if (!line.Contains("= () => SystemSounds.Asterisk.Play();"))
+            {
+                throw new TestFail("seam default is not SystemSounds.Asterisk.Play(): " + line.Split('\n')[0].Trim());
+            }
+
+            return "positive source pin: 'TradeBeepAction = () => SystemSounds.Asterisk.Play();' present on the declaration";
+        }
+
+        // P0.2: positive pin that the loop still calls the gate (closes delete-mutation of the old RED gate).
+        private static string TestLoopCallPin()
+        {
+            string body = ExtractMethodBody(
+                ReadAserverSource(), "private async void MyTradesBeepThread()");
+            if (!body.Contains("TryStartTradeBeep("))
+            {
+                throw new TestFail("MyTradesBeepThread body lost the TryStartTradeBeep call");
+            }
+
+            return "positive source pin: 'TryStartTradeBeep(' present in MyTradesBeepThread body";
+        }
+
+        // P0.3: positive source pin of release-before-journal inside the catch around Thread.Start.
+        private static string TestReleaseBeforeJournalPin()
+        {
+            string body = ExtractMethodBody(
+                ReadAserverSource(), "private static void TryStartTradeBeep()");
+            int catchAt = body.IndexOf("catch", StringComparison.Ordinal);
+            if (catchAt < 0)
+            {
+                throw new TestFail("TryStartTradeBeep has no catch around Thread.Start");
+            }
+
+            int open = body.IndexOf('{', catchAt + 5);
+            int depth = 0;
+            int end = -1;
+            for (int i = open; i < body.Length; i++)
+            {
+                if (body[i] == '{')
+                {
+                    depth++;
+                }
+                else if (body[i] == '}')
+                {
+                    depth--;
+                    if (depth == 0)
+                    {
+                        end = i;
+                        break;
+                    }
+                }
+            }
+
+            if (end < 0)
+            {
+                throw new TestFail("catch block braces not balanced in TryStartTradeBeep");
+            }
+
+            string block = body.Substring(open, end - open);
+            int release = block.IndexOf("Interlocked.Exchange(ref _tradeBeepInFlight, 0)", StringComparison.Ordinal);
+            int journal = block.IndexOf("SendNewLogMessage", StringComparison.Ordinal);
+            if (release < 0 || journal < 0 || release >= journal)
+            {
+                throw new TestFail("gate release must precede the journal write in the Start catch, release=" +
+                    release + " journal=" + journal);
+            }
+
+            return "positive source pin: release precedes journal in the catch around Thread.Start";
         }
 
         private static string RunTest(string name, Func<string> body)
@@ -438,7 +602,7 @@ namespace Bug0930Red
                     "ms, 50-call storm=" + stormMs + "ms");
             }
 
-            return "blocking fake: entries=1, first return " + firstReturnMs + "ms, 50 seq + 100 par calls, threads +1 under hold, seam thread=TradeBeep background";
+            return "blocking fake: entries=1, first return ok(<200ms), 50 seq + 100 par calls, threads +1 under hold, seam thread=TradeBeep background";
         }
 
         // T2: throwing fake: Error logged with the gate already released, flag back to 0,
@@ -576,6 +740,223 @@ namespace Bug0930Red
             }
 
             return "coalescing: held absorbed 10 requests (entries=1), post-release exactly 1 new call (total=2)";
+        }
+
+        // T2v (G7): null seam must not wedge the gate: Error logged, gate 0, retry plays.
+        private static string TestT2vNullSeam()
+        {
+            RequireSeam();
+            ResetSeamState();
+            _gateAtLastErrorLog = -1;
+            _lastErrorType = "";
+
+            Action<string, LogMessageType> handler = (message, type) =>
+            {
+                if (type.ToString() == "Error" && message != null &&
+                    message.Contains("NullReferenceException") && _gateAtLastErrorLog < 0)
+                {
+                    _gateAtLastErrorLog = InFlight();
+                    _lastErrorType = type.ToString();
+                }
+            };
+
+            ServerMaster.LogMessageEvent += handler;
+            try
+            {
+                _seamField.SetValue(null, null);
+                TryBeep();
+                int waited = 0;
+                while (_gateAtLastErrorLog < 0 && waited < 3000)
+                {
+                    Thread.Sleep(25);
+                    waited += 25;
+                }
+
+                if (_gateAtLastErrorLog < 0)
+                {
+                    throw new TestFail("null seam must surface an Error journal entry");
+                }
+
+                if (!WaitInFlightZero(3000))
+                {
+                    throw new TestFail("gate stuck after null seam");
+                }
+
+                SetSeam(CountingNoop());
+                int before = Volatile.Read(ref _seamCalls);
+                TryBeep();
+                int retry = 0;
+                while (Volatile.Read(ref _seamCalls) == before && retry < 2000)
+                {
+                    Thread.Sleep(25);
+                    retry += 25;
+                }
+
+                if (Volatile.Read(ref _seamCalls) == before)
+                {
+                    throw new TestFail("attempt after null-seam failure must play");
+                }
+
+                WaitInFlightZero(3000);
+            }
+            finally
+            {
+                ServerMaster.LogMessageEvent -= handler;
+            }
+
+            return "null seam: gate 0, Error logged (type=" + _lastErrorType + "), retry plays";
+        }
+
+        // T4 (G1): single release. A re-entrant beep started while the error journal plays must keep
+        // the gate; the third request must be suppressed while the second player is still active.
+        private static string TestT4SingleRelease()
+        {
+            RequireSeam();
+            ResetSeamState();
+            _t4Triggered = false;
+            Interlocked.Exchange(ref _t4Player2Calls, 0);
+            T4Player2Entered.Reset();
+            T4Player2Hold.Reset();
+
+            Action<string, LogMessageType> handler = (message, type) =>
+            {
+                if (type.ToString() == "Error" && message != null &&
+                    message.Contains(T4ThrowMarker) && !_t4Triggered)
+                {
+                    _t4Triggered = true;
+                    SetSeam(() =>
+                    {
+                        Interlocked.Increment(ref _t4Player2Calls);
+                        T4Player2Entered.Set();
+                        T4Player2Hold.Wait();
+                    });
+                    TryBeep();
+                }
+            };
+
+            ServerMaster.LogMessageEvent += handler;
+            try
+            {
+                SetSeam(() =>
+                {
+                    Interlocked.Increment(ref _seamCalls);
+                    throw new InvalidOperationException(T4ThrowMarker);
+                });
+
+                TryBeep();
+                int waited = 0;
+                while (!_t4Triggered && waited < 3000)
+                {
+                    Thread.Sleep(25);
+                    waited += 25;
+                }
+
+                if (!_t4Triggered)
+                {
+                    throw new TestFail("no Error journal after throwing seam, re-entry never armed");
+                }
+
+                if (!T4Player2Entered.Wait(3000))
+                {
+                    throw new TestFail("re-entrant beep did not take the released gate");
+                }
+
+                TryBeep();
+                Thread.Sleep(300);
+                int concurrent = Volatile.Read(ref _t4Player2Calls);
+
+                T4Player2Hold.Set();
+                if (!WaitInFlightZero(3000))
+                {
+                    throw new TestFail("gate stuck after single-release scenario");
+                }
+
+                if (concurrent != 1)
+                {
+                    throw new TestFail("two simultaneous players: third TryStartTradeBeep was not suppressed, player entries=" +
+                        concurrent);
+                }
+            }
+            finally
+            {
+                T4Player2Hold.Set();
+                ServerMaster.LogMessageEvent -= handler;
+            }
+
+            return "single release: re-entry owns gate during journal, third request suppressed, concurrent players=1";
+        }
+
+        // T5 (G6): a throwing log subscriber must not crash the bare TradeBeep thread.
+        // The gate stays released (released before the journal) and the next attempt plays.
+        private static string TestT5CrashSafety()
+        {
+            RequireSeam();
+            ResetSeamState();
+            _unhandledSeen = false;
+            int gateAtJournal = -1;
+            ManualResetEventSlim journalSeen = new ManualResetEventSlim(false);
+
+            Action<string, LogMessageType> handler = (message, type) =>
+            {
+                if (type.ToString() == "Error" && message != null && message.Contains(T5ThrowMarker))
+                {
+                    gateAtJournal = InFlight();
+                    journalSeen.Set();
+                    throw new InvalidOperationException(T5SubscriberMarker);
+                }
+            };
+
+            ServerMaster.LogMessageEvent += handler;
+            try
+            {
+                SetSeam(() =>
+                {
+                    Interlocked.Increment(ref _seamCalls);
+                    throw new InvalidOperationException(T5ThrowMarker);
+                });
+
+                TryBeep();
+                if (!journalSeen.Wait(3000))
+                {
+                    throw new TestFail("Error journal call never reached the subscriber");
+                }
+
+                if (gateAtJournal != 0)
+                {
+                    throw new TestFail("gate must be released before the journal write, observed " + gateAtJournal);
+                }
+
+                Thread.Sleep(500);
+                if (_unhandledSeen)
+                {
+                    throw new TestFail("logger exception escaped the beep thread (no containment wrapper)");
+                }
+
+                ServerMaster.LogMessageEvent -= handler;
+
+                SetSeam(CountingNoop());
+                int before = Volatile.Read(ref _seamCalls);
+                TryBeep();
+                int retry = 0;
+                while (Volatile.Read(ref _seamCalls) == before && retry < 2000)
+                {
+                    Thread.Sleep(25);
+                    retry += 25;
+                }
+
+                if (Volatile.Read(ref _seamCalls) == before)
+                {
+                    throw new TestFail("attempt after contained logger crash must play");
+                }
+
+                WaitInFlightZero(3000);
+            }
+            finally
+            {
+                ServerMaster.LogMessageEvent -= handler;
+            }
+
+            return "crash safety: logger throw contained, gate released before journal, thread alive, next attempt plays";
         }
     }
 }
