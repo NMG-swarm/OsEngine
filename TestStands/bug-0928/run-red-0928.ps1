@@ -184,13 +184,13 @@ if ($u7.Rc -eq 3) { throw "harness error in U7 run (exit 3)" }
 Log "== 7. combined matrix and gates =="
 $rows = @()
 foreach ($l in @($main.Lines + $u7.Lines)) {
-    if ($l -match '^U[1-7] (PASS|FAIL|ERROR) ') { $rows += $l }
+    if ($l -match '^(U[1-8]|S2) (PASS|FAIL|ERROR) ') { $rows += $l }
 }
-if ($rows.Count -ne 7) { throw "combined matrix has $($rows.Count) rows, expected 7" }
+if ($rows.Count -ne 9) { throw "combined matrix has $($rows.Count) rows, expected 9" }
 $expect = $null
-if ($Profile -eq 'red')   { $expect = @{U1='PASS';U2='FAIL';U3='FAIL';U4='PASS';U5='FAIL';U6='FAIL';U7='PASS'} }
-if ($Profile -eq 'haz')   { $expect = @{U1='PASS';U2='PASS';U3='FAIL';U4='PASS';U5='PASS';U6='FAIL';U7='FAIL'} }
-if ($Profile -eq 'green') { $expect = @{U1='PASS';U2='PASS';U3='PASS';U4='PASS';U5='PASS';U6='PASS';U7='PASS'} }
+if ($Profile -eq 'red')   { $expect = @{U1='PASS';U2='FAIL';U3='FAIL';U4='PASS';U5='FAIL';U6='FAIL';U7='PASS';U8='PASS';S2='FAIL'} }
+if ($Profile -eq 'haz')   { $expect = @{U1='PASS';U2='PASS';U3='FAIL';U4='PASS';U5='PASS';U6='FAIL';U7='FAIL';U8='PASS';S2='PASS'} }
+if ($Profile -eq 'green') { $expect = @{U1='PASS';U2='PASS';U3='PASS';U4='PASS';U5='PASS';U6='PASS';U7='PASS';U8='PASS';S2='PASS'} }
 $mismatch = @()
 foreach ($r in $rows) {
     $parts = $r.Split(' ')
