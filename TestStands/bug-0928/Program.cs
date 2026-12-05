@@ -37,7 +37,7 @@ namespace Bug0928SetResolveUnits
         private static readonly Dictionary<string, string[]> ExpectedFail = new Dictionary<string, string[]>
         {
             { "red", new string[] { "U2", "U3", "U5", "U6" } },
-            { "haz", new string[] { "U3", "U5", "U6" } },
+            { "haz", new string[] { "U3", "U6" } },
             { "green", new string[0] }
         };
 

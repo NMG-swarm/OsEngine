@@ -39,11 +39,11 @@ harmful) — i.e. F1 requires F2 and the leaf in the same diff.
 | U2 | core: CWD -> empty sandbox, ReloadSecurities(true): count==U1, event=1, no Error | **FAIL** (silent: count=0 ev=0 err=0) | PASS | PASS |
 | U3 | SetNewSet(ZZ_MISSING)+reload: exactly one Error `data set folder not found` with `<BASE>\Data\Set_ZZ_MISSING` | **FAIL** (err_total=0) | **FAIL** (F3 absent) | PASS |
 | U4 | format stability: ActiveSet/config line1 `Data\Set_0928A`, TF file `OptimizerServerSecuritiesTfSetCandleDataSet_0928A.txt` body, OptimizerApi StartsWith gate | PASS | PASS | PASS |
-| U5 | reflection CheckSet under mutated CWD: no `temp\Data` created, Sets from Base `[0928A+0928T]` | **FAIL** (tmp_data=1 sets=[]) | **FAIL** (leaf broken: sets=[]) | PASS |
+| U5 | reflection CheckSet under mutated CWD: no `temp\Data` created, Sets from Base `[0928A+0928T]` | **FAIL** (tmp_data=1 sets=[]) | PASS (F1 removes the CWD dependency: tmp_data=0 sets=[0928A+0928T]) | PASS |
 | U6 | reflection LoadSingleSecurity: rel `Data\Set_0928T\SYM2T` routes Tick; abs `<BASE>\...\SYM2T` must route too | **FAIL** (rel=1 abs=0) | **FAIL** (rel=1 abs=0; production-path abs via U2=PASS) | PASS |
 | U7 | app-dir copy with '_' (`bug0928_us`): U1-load + reflection CheckSet: Sets strictly `[US1]`, ActiveSet relative | PASS (relative-lucky) | **FAIL** (sets=[]) | PASS |
 
-red `FAILS_TOTAL=4`, haz `FAILS_TOTAL=5` (U2 flips, U7 flips), green all PASS.
+red `FAILS_TOTAL=4` (U2 U3 U5 U6), haz `FAILS_TOTAL=3` (U3 U6 U7: U2/U5 flip to PASS, U6-absolute and U7 break), green all PASS.
 Exit: 0 = observed matrix == expected for the profile, 1 = mismatch, 3 = harness error.
 U1-U6 run in `bin\Debug\net10.0-windows`, U7 runs as second process from `bug0928_us` (app dir contains '_').
 Facts are normalized (`<BASE>` placeholder, no timestamps) so two runs must print an identical MATRIX_SHA256.

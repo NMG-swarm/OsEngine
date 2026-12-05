@@ -34,7 +34,7 @@ function BuildEngine([string]$wt) {
     if (Test-Path $built) { Remove-Item $built -Force }
     Get-ChildItem (Join-Path $wt 'project\OsEngine') -Filter '*_wpftmp.csproj' -File -ErrorAction SilentlyContinue | Remove-Item -Force
     Remove-Item (Join-Path $wt 'project\OsEngine\obj') -Recurse -Force -ErrorAction SilentlyContinue
-    dotnet build $proj -c Debug --no-incremental -p:UseSharedCompilation=false --nodeReuse:false -p:IncludeSourceRevisionInInformationalVersion=false -v m 2>&1 | ForEach-Object { Log "[build] $_" }
+    dotnet build $proj -c Debug --no-incremental -p:UseSharedCompilation=false --nodeReuse:false -p:IncludeSourceRevisionInInformationalVersion=false -p:_TargetAssemblyProjectName=OsEngine -v m 2>&1 | ForEach-Object { Log "[build] $_" }
     if ($LASTEXITCODE -ne 0) { throw "engine build RC=$LASTEXITCODE" }
     if (-not (Test-Path $built)) { throw "built dll absent" }
     return $built
@@ -95,7 +95,7 @@ if ($Profile -eq 'red') {
         Copy-Item $built $redDll
         $info = @(
             "bug-0928 RED pin, built from $Revision (branch fix/bug-0928 @ origin/master tip, tests-only)",
-            'built with -p:IncludeSourceRevisionInInformationalVersion=false: same bytes rebuild from any commit on the branch',
+            'built with -p:IncludeSourceRevisionInInformationalVersion=false -p:_TargetAssemblyProjectName=OsEngine: same bytes rebuild from any commit on the branch',
             "OsEngine.dll sha256=$($builtHash.ToLower())",
             "built with --no-incremental in wt-bug-0928-red, vendor-gate passed (blob $($blobHash.ToLower()))",
             ("created " + (Get-Date -Format 'yyyy-MM-dd HH:mm')),
@@ -189,7 +189,7 @@ foreach ($l in @($main.Lines + $u7.Lines)) {
 if ($rows.Count -ne 7) { throw "combined matrix has $($rows.Count) rows, expected 7" }
 $expect = $null
 if ($Profile -eq 'red')   { $expect = @{U1='PASS';U2='FAIL';U3='FAIL';U4='PASS';U5='FAIL';U6='FAIL';U7='PASS'} }
-if ($Profile -eq 'haz')   { $expect = @{U1='PASS';U2='PASS';U3='FAIL';U4='PASS';U5='FAIL';U6='FAIL';U7='FAIL'} }
+if ($Profile -eq 'haz')   { $expect = @{U1='PASS';U2='PASS';U3='FAIL';U4='PASS';U5='PASS';U6='FAIL';U7='FAIL'} }
 if ($Profile -eq 'green') { $expect = @{U1='PASS';U2='PASS';U3='PASS';U4='PASS';U5='PASS';U6='PASS';U7='PASS'} }
 $mismatch = @()
 foreach ($r in $rows) {
