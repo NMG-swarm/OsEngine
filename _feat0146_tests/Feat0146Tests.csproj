@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Test harness for FEATURE-0146. Not part of the product; PR must not carry it. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <UseWPF>true</UseWPF>
+    <PlatformTarget>x64</PlatformTarget>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>Feat0146Tests</AssemblyName>
+    <RootNamespace>Feat0146Tests</RootNamespace>
+    <OsEngineBin Condition="'$(OsEngineBin)' == ''">$(MSBuildThisFileDirectory)..\project\OsEngine\bin\Debug</OsEngineBin>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="OsEngine">
+      <HintPath>$(OsEngineBin)\OsEngine.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+</Project>
