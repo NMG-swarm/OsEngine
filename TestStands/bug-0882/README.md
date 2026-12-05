@@ -67,3 +67,16 @@ R3-O/R at `Axis.RoundedValues` (SuppressExceptions does not cover recompose).
 applies the PR-form gate (exactly the 4 declared project files) and runs the
 inverted matrix against the fixed build; R4 snapshots may drift only where
 the guard declares it.
+
+## Rework (review-20261205-023 blocker)
+
+R5: flat single-cluster window (interactive Y-zoom to Size=1 on flat real price) is a valid view
+state: ResizeYAxis must assign the degenerate [p,p] silently, as base did. The row asserts
+zero Error entries and axis == [105,105]; passes on base and on the rework build, fails on
+the first guard build (axis untouched + one Error). Guard contract (T0) unchanged.
+
+PR-form gate excludes TestStands/bug-0882/ paths: harness files ride test-commits on
+fix/bug-0882; the PR is cut from prod-only fix/bug-0882-pr. Gate scope = exactly the 4
+declared project files between -PrBase and HEAD.
+
+Green matrix after rework: 13 canon lines = the 12 pinned R4 lines byte-identical + R5-FLAT.

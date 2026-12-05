@@ -113,6 +113,7 @@ namespace Bug0882RedUnits
             RunRow("R3-O", "OptimizerUi :4491 assigns 2^96", OptimizerSuite.ExecuteUi);
             RunRow("R3-R", "OptimizerReportUi :1304 assigns 2^96", OptimizerSuite.ExecuteReportUi);
             RunRow("R4-CTL", "valid-fixture canonical snapshots, 10 sites", CanonSuite.Execute);
+            RunRow("R5", "flat cluster window assigns degenerate pair with zero Error", CanonSuite.ExecuteFlat);
 
             Console.WriteLine(Canon.ToString());
             string matrixSha = Sha256Of(Canon.ToString());
@@ -888,6 +889,47 @@ namespace Bug0882RedUnits
             chart.ChartAreas[0].AxisY.ScaleView.Size = 1.5;
             painter.GetType().GetMethod("ResizeYAxis", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(painter, null);
             return axisX2;
+        }
+
+        // Review blocker Ф4в: interactive Y-zoom to one flat cluster is a valid window state.
+        // Base assigned the degenerate [p,p]; a guard that rejects max==min spams Error per ResizeYAxis.
+        // This row passes on base and on the rework, fails on the Ф4б guard.
+        internal static void ExecuteFlat()
+        {
+            HorizontalVolume volume = new HorizontalVolume("bug0882-flat");
+            for (int i = 0; i < 3; i++)
+            {
+                HorizontalVolumeCluster cluster = (HorizontalVolumeCluster)RuntimeHelpers.GetUninitializedObject(typeof(HorizontalVolumeCluster));
+                TestSuite.Inject(cluster, "NumCluster", i);
+                TestSuite.Inject(cluster, "_maxPriceLine", Line(105m));
+                TestSuite.Inject(cluster, "_minPriceLine", Line(105m));
+                volume.VolumeClusters.Add(cluster);
+            }
+            HorizontalVolumeLine tail = Line(105m);
+            TestSuite.Inject(tail, "NumCluster", 2);
+            volume.VolumeClusterLines.Add(tail);
+
+            ChartClusterPainter painter = new ChartClusterPainter("bug0882-flat", StartProgram.IsTester, volume);
+            Chart chart = (Chart)TestSuite.Field(painter, "_chart");
+            Axis axisX2 = chart.ChartAreas[0].AxisX2;
+            axisX2.Minimum = 50;
+            axisX2.Maximum = 1000;
+            int errors = 0;
+            painter.LogMessageEvent += delegate (string message, LogMessageType type)
+            {
+                if (type == LogMessageType.Error)
+                {
+                    errors++;
+                }
+            };
+            // window of one cluster: firstPos=0, lastPos=1, loop runs exactly once on the flat pair
+            chart.ChartAreas[0].AxisY.ScaleView.Position = 0;
+            chart.ChartAreas[0].AxisY.ScaleView.Size = 1;
+            painter.GetType().GetMethod("ResizeYAxis", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(painter, null);
+            TestSuite.Require(errors == 0, "R5: flat window must not log Error, got " + errors);
+            TestSuite.Require(axisX2.Minimum == 105 && axisX2.Maximum == 105,
+                "R5: flat [105,105] must be assigned, got " + TestSuite.R(axisX2.Minimum) + "/" + TestSuite.R(axisX2.Maximum));
+            SnapAxis("R5-FLAT", axisX2, errors);
         }
 
         private static HorizontalVolumeLine Line(decimal price)

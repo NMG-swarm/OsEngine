@@ -45,8 +45,9 @@ if ($Mode -eq 'red') {
     if ($engDiff) { throw "engine-gate: project/ differs from RED base:`n$engDiff" }
     if ($engUntracked) { throw "engine-gate: untracked sources under project/:`n$engUntracked" }
 } else {
-    # PR-form gate: exactly the four declared files of the 0882 PR, none outside
-    $files = @(git -C $Worktree diff --name-only ($PrBase + '...HEAD'))
+    # PR-form gate: exactly the four declared files of the 0882 PR, none outside.
+    # TestStands/bug-0882 harness files ride test-commits on the branch and are not PR content (PR goes from prod-only fix/bug-0882-pr).
+    $files = @(git -C $Worktree diff --name-only ($PrBase + '...HEAD') | Where-Object { $_ -notmatch '^TestStands/bug-0882/' })
     $expect = @('project/OsEngine/Charts/ClusterChart/ChartClusterPainter.cs', 'project/OsEngine/Journal/JournalUi.xaml.cs', 'project/OsEngine/OsOptimizer/OptimizerReportUi.xaml.cs', 'project/OsEngine/OsOptimizer/OptimizerUi.xaml.cs')
     $extra = @($files | Where-Object { $expect -notcontains $_ })
     $missing = @($expect | Where-Object { $files -notcontains $_ })
