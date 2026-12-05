@@ -239,8 +239,9 @@ foreach ($ol in $outLines) { Log ([string]$ol) }
 Log "PHASE_EXIT=$rc"
 
 $pinFile = Join-Path $PSScriptRoot ($prefix.ToUpper() + '-PIN.txt')
-if ($noPinWrite) {
-    Log "PIN_FILE=$pinFile untouched (supplied/skip-build run; pins are rewritten only by full builds)"
+if ($noPinWrite -or $Mode -eq 'green') {
+    # pins are frozen identities (green era-shifts stamps); only the missing-pin freeze path can write them
+    Log "PIN_FILE=$pinFile untouched (pins are rewritten only by the freeze path of a missing pin)"
 } else {
 [IO.File]::WriteAllText($pinFile, $builtHash.ToLower() + [Environment]::NewLine, [Text.Encoding]::ASCII)
 Log "PIN_FILE=$pinFile"
