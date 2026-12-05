@@ -106,7 +106,12 @@ Green matrix after rework: 13 canon lines = the 12 pinned R4 lines byte-identica
   exit 0, THROWS_TOTAL=5 first-chance overflows (R2-Ja/Jb + R3-O/R recasts and the :2316 dd
   noise; the review note said 7, the observed process-wide count is 5).
   `greenpin/OsEngine.dll` re-issued: it now holds the pinned f5e52f9c bytes (was the superseded
-  f381565c); the driver freezes/gates it per rebuild (`greenpin-gate`).
+  f381565c); the driver freezes/gates it per rebuild (`greenpin-gate`). Era-shift note: after the
+  toolchain environment change on 2026-12-05 the same inputs rebuild with different per-compile
+  stamp fields only (71 bytes: PE TimeDateStamp, MVID, debug-dir stamp, CodeView GUID, embedded PDB
+  signature); `greenpin-gate` tolerates stamp-slot-only drift (`Test-StampTolerantEqual`) and the
+  harness always executes against the pinned f5e52f9c file itself; pin files are never rewritten by
+  green runs (only the freeze path of a missing pin may write them).
 
 Driver additions: `-SkipBaseDiff` (red runs after prod commits; redpin sha-gate stays the truth),
 `-PinnedDll`/`-ExpectDllSha` (discrimination against a supplied immutable dll, no pin writes),

@@ -5,3 +5,6 @@ vendor-gate passed (blob
 fb9f69c64d1ebc20392de8a06df1073f8bc9142c3afcbdce17c4f475ed441ce3
 )
 per-build greenpin-gate: each rebuild sha must equal this pin
+era-shift 2026-12-05 (F5): same inputs now rebuild with different per-compile stamp fields only
+  (71 bytes: PE TimeDateStamp, MVID, debug-dir stamp, CodeView GUID, embedded PDB signature);
+  greenpin-gate accepts stamp-slot-only drift (Test-StampTolerantEqual), harness always runs on this pinned file
