@@ -3,7 +3,7 @@
 Defect: `OsDataSet.cs` `LoadCandleDataPieFromServer` marks any non-empty answer as `DataPieStatus.Load`
 without checking that the answer tail reached `realEnd`; a truncated answer reports `PercentLoad = 100`
 and logs "Candles Load Successfully" (BR2020: 1100/598/340/151 candles instead of a full January 2020).
-Origin: 1f7203f8c ("OsData v2"). TZ v2 approved by OdB (review-20261204-029 "Razbor v2").
+Origin: 1f7203f8c ("OsData v2"). TZ v4 (null cooldown per Prorab decision mirrored from BUG-0921).
 
 Fixture: real `SecurityTfLoader` (Min15, one pie for the window 2020-01-01..2020-01-31, `realEnd` clamped
 by BUG-0437 to `TimeEnd`), driven through public `Process(IServer, SettingsToLoadSecurity)` with a scratch
@@ -18,7 +18,7 @@ Warning lines are stable.
 | R1 | A1  | RED (fails > 0) | truncated ~30% answer must not flip Load, no temp file, tail Warning with last-candle date + expected end, single give-up Warning after 3 tries, no success log, percent < 100 |
 | R2 | A5  | RED (fails > 0) | non-empty answer entirely outside the window must log "Error. No candles", keep status != Load, write no file (base: Load + empty file) |
 | R3 | A6  | RED (fails > 0) | NeedToUpdate refetch with truncated answer must keep file content byte-identical, one Warning/day, no second tail probe same day (probe cooldown; main refetch cadence unchanged), success logged once (base: overwrite + no cooldown/Warning) |
-| R4 | A14 | RED (fails > 0) | null tail-probe answer = transport failure: null series keeps status != Load, no temp file, try budget intact (0), no tail-gap Warning, no give-up, System "probe failed" log; recovery via explicit empty probe list loads (base: first truncated answer is Load => RED) |
+| R4 | A14 | RED (fails > 0) | null tail-probe = transport failure + v4 null cooldown: first cycle probes once, later cycles in the same 10-min window add zero probes (counter oracle), status != Load, no temp file, try budget refunded (0), no tail-gap Warning, no give-up, exactly one System "probe failed"; recovery via empty probe after aging LastProbeNullAt loads (base: no probe at all, first truncated answer is Load => RED) |
 | G1 | A2  | PASS on base | full answer: Load, one "Load Successfully", exactly 1 server call, 2881 file lines, percent 100 |
 | G2 | empty | PASS on base | empty answer: "Error. No candles", status != Load, no file |
 
@@ -28,13 +28,16 @@ Green mode (T2 oracle, prepared only - run after the fix commit): T1=A1(+cooldow
 T2=A2, T3=A3 holiday tail via one empty probe, T4=A4 weekend gap inside tolerance without probe,
 T5=A5, T6=A6, T7=A7 BUG-0418/0437 clamp+filter regression, T9=A9 percent signal pins,
 T10=A10 unsorted answer accepted (per OdB ruling T10 does NOT assert absence of the head "Candles
-partial" log; only the tail Warning must be absent), T14=A14 null-probe transport policy (series of
-null probes: no cooldown, no try spend, no tail-gap Warning; recovery by empty list loads).
+partial" log; only the tail Warning must be absent), T14=A14 null-probe policy + v4 null cooldown (series
+of null probes: exactly one actual probe in the 10-min window, budget refunded, no tail-gap Warning;
+recovery by empty list after aging LastProbeNullAt loads, total probes = null once + recovery once).
 
 Log-contract substrings shared with the fix session: F4 Warning contains `incomplete` plus
 `<lastStart>.ToString()` and `<realEnd>.ToString()`; F5 give-up Warning contains `abandoned`; both
 carry `LogMessageType.Warning`. Null tail-probe answer logs `probe failed` with `LogMessageType.System`
-only - no Warning, no cooldown, try refunded (Prorab decision from review-20261205-005 R1).
+on the actual call only - no Warning, calendar cooldown not started, try refunded, and a further probe
+is suppressed while the v4 `DataPie.LastProbeNullAt` 10-minute null cooldown is hot, with no log on the
+cooldown skip (Prorab decision from review-20261205-005 R1 + TZ v4, mirrored from BUG-0921).
 
 ## Run
 

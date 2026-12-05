@@ -2,14 +2,14 @@
 // Defect origin: commit 1f7203f8c0c2c7a386374917bd3f79c4948692fd introduced OsData v2 pie loading where
 // LoadCandleDataPieFromServer sets pie.FilterEnd and pie.Status = Load for any non-empty answer that
 // passes the write filter; the answer tail is never compared against realEnd, so a truncated answer
-// reports 100% loaded (BR2020 evidence). Fix design (TZ v2, review-20261204-029 approve): F1 scan the
+// reports 100% loaded (BR2020 evidence). Fix design (TZ v4, review-20261204-029 approve): F1 scan the
 // answer inside the window first, F2 tail gate with one tail probe per pie per day, F4 one deduplicated
 // Warning per pie per day, F5 single give-up Warning once the 3-try budget is spent.
 // Host: real SecurityTfLoader (Min15, window 2020-01-01..2020-01-31 => exactly one pie), driven through
 // public Process(IServer, SettingsToLoadSecurity) under a scratch working directory; FakeServer : IServer
 // scripts main/tail-probe answers and counts every call; engine logs are captured on NewLogMessageEvent.
 // Mode "red": RED pins R1(A1 truncation+give-up), R2(A5 out-of-window), R3(A6 overwrite+anti-spam),
-// R4(A14 null-probe policy per review-20261205-005) must
+// R4(A14 null-probe policy + v4 10-min null cooldown) must
 // fail on the RED base and guards G1(full answer) G2(empty answer) must pass there; exit 0 only on an
 // exact matrix match. Mode "green": T2 oracle A1-A7, A9, A10, A14 all pass; run only against the fix build.
 // A10 deliberately does not assert the absence of the head "Candles partial" log; only the absence of
@@ -555,15 +555,17 @@ namespace Bug0905OsDataTailGateUnits
             return tr;
         }
 
-        // A14 (review-20261205-005 R1/R2, Prorab null-probe policy "only the actual answer counts"):
-        // a null from the tail probe is a transport failure, not an answer. A null series must not start
-        // the probe cooldown, must not spend the try budget, must not log a tail-gap Warning and must not
-        // give up; recovery by an explicit empty probe list must be accepted without manual action.
-        // On the RED base the first truncated answer is accepted as Load immediately, so the
-        // null-series guards fail there (status/temp/tries/probe-failure log) => RED.
+        // A14 (review-20261205-005 R1/R2 + TZ v4 null cooldown, Prorab decision mirrored from BUG-0921):
+        // a null from the tail probe is a transport failure, not an answer. A null series must not spend
+        // the try budget, must not log a tail-gap Warning and must not give up. The probe itself is rate
+        // limited by the 10-minute DataPie.LastProbeNullAt cooldown to one actual call per window; the
+        // System probe-failure line appears on the actual null call only. Recovery by an explicit empty
+        // probe list, after the null cooldown ages out, must be accepted without manual action.
+        // On the RED base the first truncated answer is accepted as Load immediately and no probe exists,
+        // so the null-series guards fail there (status/temp/tries/probe counters/probe-failure log) => RED.
         private static TestResult TestA14NullProbe(string id, bool green)
         {
-            TestResult tr = new TestResult(id, "A14 null probe answer keeps budget and cooldown and recovery loads");
+            TestResult tr = new TestResult(id, "A14 null probe keeps budget, probes once per 10 min, recovery loads");
 
             List<Candle> trunc = MakeCandles(WinStart, TruncCount);
 
@@ -571,10 +573,22 @@ namespace Bug0905OsDataTailGateUnits
             {
                 f.Server.MainScript = delegate { return trunc; };
                 f.Server.ProbeScript = delegate { return null; };
-                for (int cycle = 0; cycle < 3; cycle++)
+
+                f.Cycle(false);
+                int probesAfterFirst = f.Server.ProbeCalls;
+
+                for (int cycle = 0; cycle < 2; cycle++)
                 {
                     f.Cycle(false);
                 }
+
+                // The whole null series runs inside one 10-minute window, so the counter oracle is exact.
+                int probesAfterSeries = f.Server.ProbeCalls;
+
+                tr.Check("null-probe-first-call", probesAfterFirst >= 1, "probe=" + probesAfterFirst);
+                tr.Check("null-probe-cooldown-zero-delta", probesAfterSeries == probesAfterFirst,
+                    "first=" + probesAfterFirst + " after=" + probesAfterSeries);
+                tr.Check("null-probe-once-per-window", probesAfterSeries == 1, "probe=" + probesAfterSeries);
 
                 tr.Check("null-series-status-not-load", f.PieStatus() != DataPieStatus.Load, "status=" + f.PieStatus());
                 tr.Check("null-series-no-temp", !f.TempFileExists(), "temp=" + f.TempFileExists());
@@ -583,9 +597,11 @@ namespace Bug0905OsDataTailGateUnits
                     "warn=" + f.CountLog("incomplete", LogMessageType.Warning));
                 tr.Check("no-giveup-warning", f.CountLog("abandoned", LogMessageType.Warning) == 0,
                     "giveup=" + f.CountLog("abandoned", LogMessageType.Warning));
-                tr.Check("probe-failure-logged", f.CountLog("probe failed", LogMessageType.System) >= 1,
+                tr.Check("probe-failure-logged-once", f.CountLog("probe failed", LogMessageType.System) == 1,
                     "sys=" + f.CountLog("probe failed", LogMessageType.System));
 
+                // An actual null keeps the cooldown hot for 10 minutes; age it out instead of sleeping.
+                f.AgeNullCooldown();
                 f.Server.ProbeScript = delegate { return new List<Candle>(); };
                 f.Cycle(false);
 
@@ -599,7 +615,7 @@ namespace Bug0905OsDataTailGateUnits
                 if (green)
                 {
                     tr.Check("main-one-per-cycle", f.Server.MainCalls == 4, "main=" + f.Server.MainCalls);
-                    tr.Check("probe-null-3-plus-recovery", f.Server.ProbeCalls == 4, "probe=" + f.Server.ProbeCalls);
+                    tr.Check("probe-null-once-plus-recovery", f.Server.ProbeCalls == 2, "probe=" + f.Server.ProbeCalls);
                     tr.Check("still-no-tail-gap-warning", f.CountLog("incomplete", LogMessageType.Warning) == 0,
                         "warn=" + f.CountLog("incomplete", LogMessageType.Warning));
                 }
@@ -683,6 +699,20 @@ namespace Bug0905OsDataTailGateUnits
             public int Tries()
             {
                 return _loader.DataPies[0].CountTriesToLoadSet;
+            }
+
+            // Simulates the clock passing the v4 10-minute null-probe cooldown. On the RED base the
+            // runtime field does not exist and the call is a no-op.
+            public void AgeNullCooldown()
+            {
+                FieldInfo field = typeof(DataPie).GetField("LastProbeNullAt",
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (field == null)
+                {
+                    Console.WriteLine("INFO age-null-cooldown: LastProbeNullAt absent (pre-fix engine)");
+                    return;
+                }
+                field.SetValue(_loader.DataPies[0], DateTime.MinValue);
             }
 
             public DateTime FilterEnd()
