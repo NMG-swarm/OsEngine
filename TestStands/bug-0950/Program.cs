@@ -222,6 +222,7 @@ namespace Bug0950RedStand
         }
 
         // T5 RED (U2): a rejected file must be visible as exactly one Error line naming the file.
+        // Non-Error lines are tolerated: master logs an aggregate notification when the folder loads nothing.
         private static void RunT5()
         {
             string folder = Path.Combine(_scratch, "Set_b0950", "SYM_t5_garbage", "Candle");
@@ -236,23 +237,34 @@ namespace Bug0950RedStand
             }
 
             int errors = CountType(outcome, LogMessageType.Error);
-            bool greenShape = outcome.Lines.Count == 1
-                && errors == 1
-                && outcome.Lines[0].Text.Contains(filePath)
-                && outcome.Lines[0].Text.Contains("The candle file is rejected")
-                && outcome.SecurityNames.Count == 0;
+            int notes = outcome.Lines.Count - errors;
+            bool errorNamesFile = false;
+            string errorText = "";
+            for (int i = 0; i < outcome.Lines.Count; i++)
+            {
+                if (outcome.Lines[i].Type != LogMessageType.Error)
+                {
+                    continue;
+                }
+                errorNamesFile = outcome.Lines[i].Text.Contains(filePath)
+                    && outcome.Lines[i].Text.Contains("The candle file is rejected");
+                errorText = outcome.Lines[i].Text;
+            }
+
+            bool greenShape = errors == 1 && errorNamesFile && outcome.SecurityNames.Count == 0;
 
             if (greenShape)
             {
                 Report("T5", "garbage file rejected with exactly one Error line (pin=RED silent-reject)", true,
-                    "1 Error line, file named, paper dropped | " + Flatten(outcome.Lines[0].Text));
+                    "1 Error line, file named, paper dropped, " + notes + " non-Error note lines | " + Flatten(errorText));
                 return;
             }
 
-            if (outcome.Lines.Count == 0 && errors == 0 && outcome.SecurityNames.Count == 0)
+            if (errors == 0 && outcome.SecurityNames.Count == 0)
             {
                 Report("T5", "garbage file rejected with exactly one Error line (pin=RED silent-reject)", false,
-                    "SILENT-REJECT reproduced: parse failure dropped in the silent per-file catch, 0 log lines"
+                    "SILENT-REJECT reproduced: parse failure dropped in the silent per-file catch,"
+                    + " 1 rejection with 0 Error lines"
                     + " | GREEN expects exactly 1 Error line naming t5_garbage.csv with the English rejection phrase");
                 return;
             }
