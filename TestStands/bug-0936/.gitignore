@@ -1,0 +1,9 @@
+bin/
+obj/
+redpin/
+greenpin/
+Logs/
+*-b0936-units-*.txt
+result*.json
+RED-PIN.txt
+GREEN-PIN.txt

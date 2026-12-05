@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- bug-0936 (BUG-0936) units: ServerTickStorage positional LastSaveIndex vs AServer trade-memory trim
+       (RED stage, TZ v3: 8 FAIL cases incl. R7/R8 + 2 harness-fidelity guards).
+        Canon: run-red-0938.ps1 shape (worktree engine-gate, vendor-gate vs tracked blob, redpin freeze,
+        deps-seeded harness bin, sha-gates). Test type is new: no inheritance from foreign stand types.
+        Default HintPath is the worktree build output; run-red-0936.ps1 always overrides OsEngineDll
+        with the immutable RED-pinned dll (sha in RED-PIN.txt, vendor-gated).
+        Exit: 0 = matrix ran and rows printed, 3 = harness error. Matrix gate lives in the runner.
+        Memory gate: harness self-aborts above 1.4 GB working set, runner caps 1.5 GB (owner ban, tr#572). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>Bug0936TickSaverUnits</AssemblyName>
+    <RootNamespace>Bug0936TickSaverUnits</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <OsEngineDll Condition="'$(OsEngineDll)' == ''">..\..\Worktrees\wt-bug-0936-red\project\OsEngine\bin\Debug\OsEngine.dll</OsEngineDll>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="OsEngine">
+      <HintPath>$(OsEngineDll)</HintPath>
+    </Reference>
+    <!-- OsEngine loads Newtonsoft.Json; Private=true so it lands in deps.json and the app dir. -->
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>..\..\..\..\OsEngine\project\OsEngine\bin\Debug\Newtonsoft.Json.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>
