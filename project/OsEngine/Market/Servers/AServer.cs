@@ -3995,6 +3995,7 @@ namespace OsEngine.Market.Servers
 
         private static void RunTradeBeep()
         {
+            bool released = false;
             try
             {
                 TradeBeepAction();
@@ -4003,11 +4004,16 @@ namespace OsEngine.Market.Servers
             {
                 // The gate is released before the journal write: a blocked logger must not hold it.
                 Interlocked.Exchange(ref _tradeBeepInFlight, 0);
+                released = true;
                 ServerMaster.SendNewLogMessage(error.ToString(), LogMessageType.Error);
             }
             finally
             {
-                Interlocked.Exchange(ref _tradeBeepInFlight, 0);
+                // Single release only: a second zero could clobber the gate newly owned by the next beep.
+                if (!released)
+                {
+                    Interlocked.Exchange(ref _tradeBeepInFlight, 0);
+                }
             }
         }
 
