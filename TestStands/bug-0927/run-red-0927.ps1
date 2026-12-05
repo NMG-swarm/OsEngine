@@ -43,12 +43,12 @@ if ($Mode -eq 'red') {
 }
 Log "engine-gate=ok branch=$wtBranch HEAD=$((git -C $Worktree rev-parse HEAD).Trim()) base=$Revision"
 
-Log "== 2. OsEngine build (no-incremental, nodeReuse off) =="
+Log "== 2. OsEngine build (no-incremental, nodeReuse off; VCS revision stripped for commit-independent pin) =="
 $proj = Join-Path $Worktree 'project\OsEngine\OsEngine.csproj'
 $engineBin = Join-Path $Worktree 'project\OsEngine\bin\Debug'
 $built = Join-Path $engineBin 'OsEngine.dll'
 if (Test-Path $built) { Remove-Item $built -Force }
-dotnet build $proj -c Debug --no-incremental -p:UseSharedCompilation=false --nodeReuse:false -v m 2>&1 | ForEach-Object { Log "[build] $_" }
+dotnet build $proj -c Debug --no-incremental -p:UseSharedCompilation=false --nodeReuse:false -p:IncludeSourceRevisionInInformationalVersion=false -v m 2>&1 | ForEach-Object { Log "[build] $_" }
 if ($LASTEXITCODE -ne 0) { throw "engine build RC=$LASTEXITCODE" }
 if (-not (Test-Path $built)) { throw "built dll absent" }
 $builtSize = (Get-Item $built).Length
@@ -73,7 +73,8 @@ if ($Mode -eq 'red') {
         New-Item -ItemType Directory -Force -Path $redDir | Out-Null
         Copy-Item $built $redDll
         $info = @(
-            "bug-0927 RED pin, base $Revision (origin/master tip at test stage)",
+            "bug-0927 RED pin, built from $Revision (branch fix/bug-0927 @ origin/master tip)",
+            'built with -p:IncludeSourceRevisionInInformationalVersion=false: same bytes rebuild from any commit on the branch',
             "OsEngine.dll sha256=$($builtHash.ToLower())",
             "built with --no-incremental in wt-bug-0927-tests, vendor-gate passed (blob $($blobHash.ToLower()))",
             ("created " + (Get-Date -Format 'yyyy-MM-dd HH:mm')),
@@ -85,6 +86,13 @@ if ($Mode -eq 'red') {
         $redHash = (Get-FileHash $redDll -Algorithm SHA256).Hash
         Log "REDPIN_SHA256=$($redHash.ToLower())"
         if ($redHash -ne $builtHash) { throw "redpin-gate: rebuild $builtHash != immutable redpin $redHash" }
+        # the harness rebuilds the engine from HEAD; VCS revision in the version string would break byte-equality across commits
+        $revShort = $Revision.Substring(0, 7)
+        $dllText = [Text.Encoding]::GetEncoding('ISO-8859-1').GetString([IO.File]::ReadAllBytes($redDll))
+        if ($dllText.IndexOf($revShort, [StringComparison]::Ordinal) -ge 0) {
+            throw "redpin-gate: pinned dll embeds source revision $revShort"
+        }
+        Log 'redpin-gate: no VCS revision metadata in pinned dll'
         $pinTxt = Join-Path $PSScriptRoot 'RED-PIN.txt'
         if ((Test-Path $pinTxt) -and ((Get-Content $pinTxt -First 1).Trim() -ne $builtHash.ToLower())) { throw "redpin-gate: RED-PIN.txt != rebuild sha" }
         Log "redpin-gate=ok (rebuild reproduces the pinned bytes)"

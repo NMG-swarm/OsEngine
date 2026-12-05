@@ -1,1 +1,9 @@
-bb13e6dcf95372b5be855e3e95a6e7f1488526c3bc17345c8ce2b90b193b69ae
+28cb46a49f2f3f1d883d0cfc8b3edf52441ba160d2961353a5e01b68344ee5e9
+
+bug-0927 RED pin: OsEngine.dll SHA-256 above, frozen immutable copy in .\redpin\
+Engine source base: origin/master @ 3a0090d755d42001702a37867c45cb951e5c3667 (defect AServer.cs:1862 GetRange(Count-101,100), origin commit 6e201662e)
+Built with: --no-incremental -p:UseSharedCompilation=false --nodeReuse:false -p:IncludeSourceRevisionInInformationalVersion=false
+The VCS-revision flag makes the bytes commit-independent: the harness rebuilds the engine from branch HEAD,
+run-red-0927.ps1 gates that the rebuild sha equals this pin and that no revision string is embedded in the dll.
+First RED run: 2026-12-05 07:29, log red-b0927-units-20261205-0729.txt, MATRIX_SHA256=06464d8d24271ac8d4a2cfe4849989eaaaa66880cdd4d2268e22dc2642663f7d, FAILS_TOTAL=2, exit 0.
+Defect evidence: T1 freshest tick 150 dropped (observed tail 100/101,00); T2 window frozen after +50 fresh ticks. Gates: P0/L1 PASS, T4 delivered==200, T5 Count==100.
