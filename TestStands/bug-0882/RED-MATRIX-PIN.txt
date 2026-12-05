@@ -2,11 +2,16 @@ bug-0882 RED matrix pin (pinned on base, before any prod code; canonical runs ru
 base_commit=35a89cdccbb2a22e6d5ec05e7c553fac1204868c (origin/master tip at pin time)
 redpin_dll_sha256=c1ed082f4e081965bdf9aa56be69baba9ba43ee6c5498a2b2dbf23b02b27395a
 vendor_blob_dll_sha256=fb9f69c64d1ebc20392de8a06df1073f8bc9142c3afcbdce17c4f475ed441ce3
-matrix_sha256=0e49c6624d4cebb4d66108d0f798e035420948177728baf7ed5a9435375f61a7
+matrix_sha256=b5a721432059c0dcb0a94dd69608e2e71a300df49669804e718bce2bc25e3797
+matrix_lineage=
+0e49c6624d4cebb4d66108d0f798e035420948177728baf7ed5a9435375f61a7 = harness of RED commit 055c061fd (immutable, F4a; runA/runB)
+b5a721432059c0dcb0a94dd69608e2e71a300df49669804e718bce2bc25e3797 = F5 gap-closure harness: +R5-FLAT, +U8 taxonomy rows, +T0 span/+Inf, R4-DD0 and R4-CLUSTER carry errors= counter
 note: row PASS here means the predicted DEFECT FACT holds on base (RED-pinning semantics);
-note: green session (fix applied) expects inverted facts: guard clamps, no 2^96 assignments, R4 snapshot drift only where declared
+note: U8 RED lines record the base silent-assignment side of the declared flat<=0 behavior change (PR-notes);
+note: harness Require compares MATRIX_SHA256 with the active mode constant in Program.cs (G1); drift fails the run;
+note: green session (fix applied) expects inverted facts: guard clamps, no 2^96 assignments, R4 snapshot bit-identical
 statuses=
-T0=PASS,R1-C=PASS,R1-Cb=PASS,R2-Ja=PASS,R2-Jv=PASS,R2-Jb=PASS,R3-O=PASS,R3-R=PASS,R4-CTL=PASS
+T0=PASS,R1-C=PASS,R1-Cb=PASS,R2-Ja=PASS,R2-Jv=PASS,R2-Jb=PASS,R3-O=PASS,R3-R=PASS,R4-CTL=PASS,R5=PASS,U8=PASS
 row_facts=
 R1-C=AxisViewChanged-handler=True + direct ResizeYAxis, sentinel leak both passes
 R1-Cb=inverted leak persisted=True; ordered 2^96/100 leak persists; crash channels silent headless (ChartControl.Paint not visible in WinForms.DataVisualization 1.10.0; X2 cast skipped on base)
@@ -15,6 +20,8 @@ R2-Jv=volume site :1995 assigns 2^96, zero Error; AxisY2 disabled at :1938 so re
 R2-Jb=dd site :2264 assigns -8.319e28, one :2316 noise Error, OverflowException at Axis.FillLabels
 R3-O=OptimizerUi :4491 bounds 0/7.922816251426434E+28, OverflowException at Axis.RoundedValues despite SuppressExceptions
 R3-R=OptimizerReportUi :1304 bounds 0/7.922816251426434E+28, OverflowException at Axis.RoundedValues
+R5=flat [105,105] window assigned with zero Error on base (rework keeps it; F4b guard rejected it -> discriminated)
+U8=SENTINEL 100/2^96, FLATHI 2^96/2^96, FLAT0 0/0 silent; NEGF [-5,0] and NOZOOM 100/112 identical to fix; EQ4 all 4 areas leak silently; INTVL recomputed from rejected pair
 canon=
 CANON R4-EQ2A:0 min=-17.5 max=367.5 interval=0
 CANON R4-EQ2A:1 min=92.5 max=257.5 interval=0 errors=0
@@ -23,8 +30,16 @@ CANON R4-EQ4A:1 min=37.5 max=312.5 interval=0
 CANON R4-EQ4A:2 min=37.5 max=312.5 interval=0
 CANON R4-EQ4A:3 min=142.5 max=307.5 interval=0 errors=0
 CANON R4-VOL min=450 max=1050 interval=62.5 errors=0
-CANON R4-DD0 min=-210 max=10 interval=0
+CANON R4-DD0 min=-210 max=10 interval=0 errors=0
 CANON R4-DD1 min=-41.916168 max=1.996008 interval=0 errors=0
 CANON R4-O min=0 max=1 interval=0 errors=0
 CANON R4-OREP min=0 max=1 interval=0 errors=0
-CANON R4-CLUSTER min=100 max=110 interval=0
+CANON R4-CLUSTER min=100 max=110 interval=0 errors=0
+CANON R5-FLAT min=105 max=105 interval=0 errors=0
+CANON U8-SENTINEL min=100 max=7.922816251426434E+28 interval=0 errors=0
+CANON U8-FLATHI min=7.922816251426434E+28 max=7.922816251426434E+28 interval=0 errors=0
+CANON U8-FLAT0 min=0 max=0 interval=0 errors=0
+CANON U8-NOZOOM min=100 max=112 interval=0 errors=0
+CANON U8-NEGF min=-5 max=0 interval=0 errors=0
+CANON U8-EQ4 areas=4 max3=7.922816251426434E+28 errors=0
+CANON U8-INTVL interval=4.715962054420496E+27 errors=0

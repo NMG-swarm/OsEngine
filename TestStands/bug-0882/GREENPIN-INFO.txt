@@ -1,0 +1,7 @@
+bug-0882 GREEN pin, built from fix/bug-0882 (prod tip c5ae82a2b content) on 2026-12-05 19:01
+OsEngine.dll sha256=
+f5e52f9c580e705c707e4869f1e6e24aea946bc6904ab718b4c118b86cf6821e
+vendor-gate passed (blob 
+fb9f69c64d1ebc20392de8a06df1073f8bc9142c3afcbdce17c4f475ed441ce3
+)
+per-build greenpin-gate: each rebuild sha must equal this pin

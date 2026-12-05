@@ -1,0 +1,84 @@
+== bug-0882 axis-bounds units | mode=green revision=35a89cdccbb2a22e6d5ec05e7c553fac1204868c ==
+== 1. worktree @ fix/bug-0882, engine code must equal 35a89cdccbb2a22e6d5ec05e7c553fac1204868c ==
+PR_DIFF_STAT: 4 files as declared in the TZ
+engine-gate=ok branch=fix/bug-0882 HEAD=f8515cb6cdf98cea9ce4e47f6b9c9546173c618e base=35a89cdccbb2a22e6d5ec05e7c553fac1204868c
+== 2-4 skipped: supplied immutable dll (discrimination run) ==
+SUPPLIED_DLL_SHA256=f381565c75790bf2e28e0f6c43d2e6f8318c271779894c45a394f81ebf9f813a
+ExpectDllSha gate=ok
+== 5. build harness against pinned dll ==
+[harness]   ?????????????????????? ???????????????? ?????? ????????????????????????????...
+[harness]   ?????? ?????????????? ?????????????????? ?????? ????????????????????????????.
+[harness]   Bug0882RedUnits -> C:\Users\Worker\source\repos\nmg\NMG.App\bin\Debug\Deploy\dcc52e861654429a967857c25969a179\App\Fixer\Artifacts\Tests\bug-0882\bin\Debug\net10.0-windows\Bug0882RedUnits.dll
+[harness] 
+[harness] ???????????? ?????????????? ??????????????????.
+[harness]     ????????????????????????????: 0
+[harness]     ????????????: 0
+[harness] 
+[harness] ???????????? ?????????????? 00:00:01.46
+HARNESS_OSENGINE_SHA256=f381565c75790bf2e28e0f6c43d2e6f8318c271779894c45a394f81ebf9f813a gate=ok
+== 6. run (green) ==
+== bug-0882 RED matrix, mode=green ==
+ROW T0 PASS AxisBoundsGuard contract
+      R1-C passes: AxisViewChanged-handler=True + direct ResizeYAxis
+ROW R1-C PASS cluster ResizeYAxis sentinel leak (both passes)
+      R1-Cb probe paint: ChartControl.Paint not visible, skipped
+      R1-Cb inverted leak: persisted=False channels=silent
+ROW R1-Cb PASS cluster leaks persist (inverted+ordered), channels reported
+ROW R2-Ja PASS equity :1508/:1531 assign 2^96, zero inline Error, recast throws
+ROW R2-Jv PASS volume site :1995 assigns 2^96, zero Error
+ROW R2-Jb PASS dd site :2264 assigns -8.319e28, one :2316 noise Error
+      R3-O points=1 bounds=NaN/NaN
+ROW R3-O PASS OptimizerUi :4491 assigns 2^96
+      R3-R points=1 bounds=NaN/NaN
+ROW R3-R PASS OptimizerReportUi :1304 assigns 2^96
+      CANON R4-EQ2A:0 min=-17.5 max=367.5 interval=0
+      CANON R4-EQ2A:1 min=92.5 max=257.5 interval=0 errors=0
+      CANON R4-EQ4A:0 min=-30 max=630 interval=0
+      CANON R4-EQ4A:1 min=37.5 max=312.5 interval=0
+      CANON R4-EQ4A:2 min=37.5 max=312.5 interval=0
+      CANON R4-EQ4A:3 min=142.5 max=307.5 interval=0 errors=0
+      CANON R4-VOL min=450 max=1050 interval=62.5 errors=0
+      CANON R4-DD0 min=-210 max=10 interval=0 errors=0
+      CANON R4-DD1 min=-41.916168 max=1.996008 interval=0 errors=0
+      CANON R4-O min=0 max=1 interval=0 errors=0
+      CANON R4-OREP min=0 max=1 interval=0 errors=0
+      CANON R4-CLUSTER min=100 max=110 interval=0 errors=0
+ROW R4-CTL PASS valid-fixture canonical snapshots, 10 sites
+ROW R5 FAIL flat cluster window assigns degenerate pair with zero Error :: R5: flat window must not log Error, got 1
+      CANON U8-SENTINEL min=50 max=1000 interval=0 errors=1
+      CANON U8-FLATHI min=50 max=1000 interval=0 errors=1
+      CANON U8-FLAT0 min=50 max=1000 interval=0 errors=1
+      CANON U8-NOZOOM min=100 max=112 interval=0 errors=0
+      CANON U8-NEGF min=-5 max=0 interval=0 errors=0
+      CANON U8-EQ4 areas=4 max3=NaN errors=4
+      CANON U8-INTVL interval=0 errors=1
+ROW U8 PASS reject-branch taxonomy: one Error per painter call, equity x4, Interval
+CANON R4-EQ2A:0 min=-17.5 max=367.5 interval=0
+CANON R4-EQ2A:1 min=92.5 max=257.5 interval=0 errors=0
+CANON R4-EQ4A:0 min=-30 max=630 interval=0
+CANON R4-EQ4A:1 min=37.5 max=312.5 interval=0
+CANON R4-EQ4A:2 min=37.5 max=312.5 interval=0
+CANON R4-EQ4A:3 min=142.5 max=307.5 interval=0 errors=0
+CANON R4-VOL min=450 max=1050 interval=62.5 errors=0
+CANON R4-DD0 min=-210 max=10 interval=0 errors=0
+CANON R4-DD1 min=-41.916168 max=1.996008 interval=0 errors=0
+CANON R4-O min=0 max=1 interval=0 errors=0
+CANON R4-OREP min=0 max=1 interval=0 errors=0
+CANON R4-CLUSTER min=100 max=110 interval=0 errors=0
+CANON U8-SENTINEL min=50 max=1000 interval=0 errors=1
+CANON U8-FLATHI min=50 max=1000 interval=0 errors=1
+CANON U8-FLAT0 min=50 max=1000 interval=0 errors=1
+CANON U8-NOZOOM min=100 max=112 interval=0 errors=0
+CANON U8-NEGF min=-5 max=0 interval=0 errors=0
+CANON U8-EQ4 areas=4 max3=NaN errors=4
+CANON U8-INTVL interval=0 errors=1
+
+MATRIX_SHA256=608d638feaa9b1d84c363aecd0be8e245d172e7179e66cd8236c81c0f31ab7ca
+MATRIX_REQUIRE=FAIL expected=a7f92c94d854cd0e26174ff0ef16b3553666f292523e00cbc1a8d6cfb08fdfe8 actual=608d638feaa9b1d84c363aecd0be8e245d172e7179e66cd8236c81c0f31ab7ca
+THROWS_TOTAL=1
+FAILS_TOTAL=2
+MATRIX_MATCH_EXPECTED=GREEN-EXPECTED
+EXITCODE=1
+PHASE_EXIT=1
+PIN_FILE=C:\Users\Worker\source\repos\nmg\NMG.App\bin\Debug\Deploy\dcc52e861654429a967857c25969a179\App\Fixer\Artifacts\Tests\bug-0882\GREEN-PIN.txt untouched (supplied/skip-build run; pins are rewritten only by full builds)
+OUT_LOG=C:\Users\Worker\source\repos\nmg\NMG.App\bin\Debug\Deploy\dcc52e861654429a967857c25969a179\App\Fixer\Artifacts\Tests\bug-0882\discrim-f4b-R5fail.txt

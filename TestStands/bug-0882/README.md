@@ -80,3 +80,34 @@ fix/bug-0882; the PR is cut from prod-only fix/bug-0882-pr. Gate scope = exactly
 declared project files between -PrBase and HEAD.
 
 Green matrix after rework: 13 canon lines = the 12 pinned R4 lines byte-identical + R5-FLAT.
+
+## Gap closure (F5, OДTS partial verdict plan-20261205-024)
+
+- G1 matrix self-assert: the harness compares MATRIX_SHA256 with the active mode constant
+  (`ExpectedMatrixRed` / `ExpectedMatrixGreen` in Program.cs); mismatch adds a failure and the
+  driver exits with the harness rc (`exit $rc`, supplied/skip-build runs never rewrite pin files).
+  `CanonSuite.Execute` additionally Requires every pinned R4 line byte-present (`RequireCanon`).
+  Pins: red b5a721432059c0dcb0a94dd69608e2e71a300df49669804e718bce2bc25e3797 (supersedes
+  0e49c662... of the immutable RED commit 055c061fd), green a7f92c94d854cd0e26174ff0ef16b3553666f292523e00cbc1a8d6cfb08fdfe8
+  (supersedes 90f86868... pre-U8). Both changes are caused by the U8 rows, the T0 span/+Inf probes
+  and the errors= counter on R4-DD0/R4-CLUSTER; GREEN-MATRIX-PIN.txt pins the green digest.
+- G2: `PaintSeries` reports the throw; green R3-O/R3-R fail on any method throw and Require
+  painted points > 0, so the != 2^96 assert can no longer pass vacuously.
+- G3 U8: reject-branch taxonomy on ResizeYAxis with a mandatory painter `LogMessageEvent`
+  subscription; exactly one Error per call for sentinel / flat>bound / flat-0; flat<=0 is the
+  declared behavior change (base assigned [0,0] silently, the fix logs one Error — PR-note).
+  Negative-flat is NOT a reject branch: ResizeYAxis seeds max=0, so a flat negative price yields
+  the valid [-5,0] pair on both modes (deviation from the review wording, pinned by U8-NEGF).
+  Non-zoom pass assigns 100/112 silently; equity reject covers all 4 ChartAreas (4 Errors, auto
+  bounds kept); the volume Interval stays untouched (0) when the gate rejects.
+- G4 discrimination (separate archived run files, dll copies immutable outside engine slots):
+  `discrim-f4b-R5fail.txt` — supplied Ф4б dll f381565c, ROW R5 FAIL, FAILS_TOTAL=2, exit 1;
+  `discrim-red-R5pass.txt` — RED pin c1ed082f, ROW R5 PASS with R5-FLAT assigned, MATRIX_REQUIRE=ok,
+  exit 0, THROWS_TOTAL=5 first-chance overflows (R2-Ja/Jb + R3-O/R recasts and the :2316 dd
+  noise; the review note said 7, the observed process-wide count is 5).
+  `greenpin/OsEngine.dll` re-issued: it now holds the pinned f5e52f9c bytes (was the superseded
+  f381565c); the driver freezes/gates it per rebuild (`greenpin-gate`).
+
+Driver additions: `-SkipBaseDiff` (red runs after prod commits; redpin sha-gate stays the truth),
+`-PinnedDll`/`-ExpectDllSha` (discrimination against a supplied immutable dll, no pin writes),
+`-ExpectHead` (green canonical runs must run at the expected test tip).

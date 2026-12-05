@@ -21,6 +21,12 @@
 //           (SuppressExceptions on the chart does not cover recompose); deferred recast throws.
 //   R3-R    OptimizerReportUi :1304 mirror of R3-O.
 //   R4-*    canonical boundary snapshots on valid fixtures for all 10 sites (bit-identical BC line).
+//   R5      flat cluster window of one real price assigned silently, zero Error, both modes.
+//   U8      reject-branch taxonomy: one Error per painter call (sentinel, flat>bound, flat-0,
+//           negative-flat probe), non-zoom pass, equity reject on all 4 areas, volume Interval
+//           untouched on reject. Flat<=0 is a declared behavior change: base assigned silently,
+//           the fix logs one Error.
+// MATRIX self-assert: the canon digest must equal the active mode pin; mismatch fails the run.
 // Exit: 0 = matrix matched the active mode, 1 = row mismatch, 3 = harness infrastructure error.
 
 using OsEngine.Charts;
@@ -72,6 +78,15 @@ namespace Bug0882RedUnits
         internal static volatile bool ProbeWindow;
         internal static readonly List<Exception> ProbeOverflows = new List<Exception>();
 
+        // every OverflowException seen by the process, probes included (discrimination evidence)
+        internal static int OverflowTotal;
+
+        // G1: the canon digest of each mode is pinned; a drift is a hard failure, not a report detail.
+        // red re-pin 2026-12-05: U8/T0/DD0/CLUSTER taxonomy rows added over the immutable RED commit 055c061f
+        internal const string ExpectedMatrixRed = "b5a721432059c0dcb0a94dd69608e2e71a300df49669804e718bce2bc25e3797";
+        // green re-pin 2026-12-05: supersedes 90f86868f6702fed19e63c2a271de4f1f931c3cdcd3d5f32b3a40f434cd43818 (pre-U8 harness)
+        internal const string ExpectedMatrixGreen = "a7f92c94d854cd0e26174ff0ef16b3553666f292523e00cbc1a8d6cfb08fdfe8";
+
         // probe-verified numeric anchors (Artifacts/Tasks/bug-0882/probe/b0882probe.cs)
         internal static readonly Decimal Dm = Decimal.MaxValue; // 79228162514264337593543950335
         internal static readonly double D2Pow96 = (double)Decimal.MaxValue; // exactly 2^96, recast throws
@@ -91,6 +106,10 @@ namespace Bug0882RedUnits
             };
             AppDomain.CurrentDomain.FirstChanceException += (s, e) =>
             {
+                if (e.Exception is OverflowException)
+                {
+                    OverflowTotal++;
+                }
                 if (ProbeWindow && e.Exception is OverflowException)
                 {
                     lock (ProbeOverflows)
@@ -114,10 +133,19 @@ namespace Bug0882RedUnits
             RunRow("R3-R", "OptimizerReportUi :1304 assigns 2^96", OptimizerSuite.ExecuteReportUi);
             RunRow("R4-CTL", "valid-fixture canonical snapshots, 10 sites", CanonSuite.Execute);
             RunRow("R5", "flat cluster window assigns degenerate pair with zero Error", CanonSuite.ExecuteFlat);
+            RunRow("U8", "reject-branch taxonomy: one Error per painter call, equity x4, Interval", TaxonomySuite.Execute);
 
             Console.WriteLine(Canon.ToString());
             string matrixSha = Sha256Of(Canon.ToString());
             Console.WriteLine("MATRIX_SHA256=" + matrixSha);
+            string expectedMatrix = GreenRun ? ExpectedMatrixGreen : ExpectedMatrixRed;
+            bool matrixOk = matrixSha == expectedMatrix;
+            Console.WriteLine("MATRIX_REQUIRE=" + (matrixOk ? "ok" : "FAIL expected=" + expectedMatrix + " actual=" + matrixSha));
+            if (!matrixOk)
+            {
+                _failures++;
+            }
+            Console.WriteLine("THROWS_TOTAL=" + OverflowTotal);
             Console.WriteLine("FAILS_TOTAL=" + _failures);
             Console.WriteLine("MATRIX_MATCH_EXPECTED=" + (GreenRun ? "GREEN-EXPECTED" : "RED-EXPECTED"));
             Console.WriteLine("EXITCODE=" + (_failures == 0 ? 0 : 1));
@@ -341,6 +369,14 @@ namespace Bug0882RedUnits
             TestSuite.Require(!(bool)tryFinite.Invoke(null, inf), "T0: -Infinity must be rejected");
             object[] edge = new object[] { 0.0, 7.9e28, null, null };
             TestSuite.Require((bool)tryFinite.Invoke(null, edge), "T0: max==threshold passes (contract detail)");
+            // span beyond the bound is rejected even when each bound alone is inside it: the library
+            // recomposes decimal from (max - min), not from the bounds.
+            object[] span = new object[] { -7.8e28, 7.8e28, null, null };
+            TestSuite.Require(!(bool)tryFinite.Invoke(null, span), "T0: span above DecimalSafeBound must be rejected");
+            object[] pinf = new object[] { 1.0, double.PositiveInfinity, null, null };
+            TestSuite.Require(!(bool)tryFinite.Invoke(null, pinf), "T0: +Infinity must be rejected");
+            object[] maxEdgeMin = new object[] { -7.9e28, 0.0, null, null };
+            TestSuite.Require((bool)tryFinite.Invoke(null, maxEdgeMin), "T0: min==-threshold passes (contract detail)");
         }
     }
 
@@ -737,8 +773,11 @@ namespace Bug0882RedUnits
             TestSuite.Inject(ui, "_sortBotsType", SortBotsType.TotalProfit);
         }
 
-        private static void PaintSeries(Type uiType, object ui, Chart chart, List<string> log, string row)
+        // A swallowed TargetInvocationException here would make every green bound assert vacuous (method
+        // aborted before assigning); green treats a throw as a hard failure and requires painted points.
+        private static bool PaintSeries(Type uiType, object ui, Chart chart, List<string> log, string row)
         {
+            bool threw = false;
             try
             {
                 uiType.GetMethod("PaintSeriesResultsChart", BindingFlags.Instance | BindingFlags.NonPublic)
@@ -746,9 +785,17 @@ namespace Bug0882RedUnits
             }
             catch (TargetInvocationException tie)
             {
+                threw = true;
                 Console.WriteLine("      " + row + " method threw: " + TestSuite.FirstLine((tie.InnerException ?? tie).ToString()));
             }
             Console.WriteLine("      " + row + " points=" + chart.Series[0].Points.Count + " bounds=" + TestSuite.R(chart.ChartAreas[0].AxisY.Minimum) + "/" + TestSuite.R(chart.ChartAreas[0].AxisY.Maximum));
+            return threw;
+        }
+
+        private static void RequirePainted(bool threw, Chart chart, List<string> log, string row)
+        {
+            TestSuite.Require(!threw, row + " green: PaintSeriesResultsChart must complete without throwing; log=" + JournalSuite.Dump(log));
+            TestSuite.Require(chart.Series[0].Points.Count > 0, row + " green: fixture must paint at least one point, got " + chart.Series[0].Points.Count);
         }
 
         internal static void ExecuteUi()
@@ -759,11 +806,12 @@ namespace Bug0882RedUnits
             TestSuite.Inject(ui, "_reports", new List<OptimizerFazeReport> { Faze(TestSuite.Dm - 1m) });
 
             Chart chart = (Chart)TestSuite.Field(ui, "_chartSeriesResult");
-            PaintSeries(typeof(OptimizerUi), ui, chart, log, "R3-O");
+            bool threw = PaintSeries(typeof(OptimizerUi), ui, chart, log, "R3-O");
             double assigned = chart.ChartAreas[0].AxisY.Maximum;
 
             if (TestSuite.GreenRun)
             {
+                RequirePainted(threw, chart, log, "R3-O");
                 TestSuite.Require(assigned != TestSuite.D2Pow96, "R3-O green: 2^96 must not be assigned, got " + TestSuite.R(assigned));
                 return;
             }
@@ -779,11 +827,12 @@ namespace Bug0882RedUnits
             TestSuite.Inject(ui, "_reports", new List<OptimizerFazeReport> { Faze(TestSuite.Dm - 1m) });
 
             Chart chart = (Chart)TestSuite.Field(ui, "_chartSeriesResult");
-            PaintSeries(typeof(OptimizerReportUi), ui, chart, log, "R3-R");
+            bool threw = PaintSeries(typeof(OptimizerReportUi), ui, chart, log, "R3-R");
             double assigned = chart.ChartAreas[0].AxisY.Maximum;
 
             if (TestSuite.GreenRun)
             {
+                RequirePainted(threw, chart, log, "R3-R");
                 TestSuite.Require(assigned != TestSuite.D2Pow96, "R3-R green: 2^96 must not be assigned, got " + TestSuite.R(assigned));
                 return;
             }
@@ -827,7 +876,8 @@ namespace Bug0882RedUnits
                     (500m, new DateTime(2026, 2, 2)),
                     (-200m, new DateTime(2026, 2, 3))) });
             Chart dd = (Chart)TestSuite.Field(ui, "_chartDd");
-            SnapAxis("R4-DD0", dd.ChartAreas[0].AxisY2, -1);
+            // error counts are per PaintDrawDown call (the dd% :2316 noise lands on the second area)
+            SnapAxis("R4-DD0", dd.ChartAreas[0].AxisY2, JournalSuite.ErrorCount(log));
             SnapAxis("R4-DD1", dd.ChartAreas[1].AxisY2, JournalSuite.ErrorCount(log));
 
             log.Clear();
@@ -848,7 +898,35 @@ namespace Bug0882RedUnits
             Chart rchart = (Chart)TestSuite.Field(orui, "_chartSeriesResult");
             SnapAxis("R4-OREP", rchart.ChartAreas[0].AxisY, JournalSuite.ErrorCount(log));
 
-            SnapAxis("R4-CLUSTER", ClusterCanonAxis(), -1);
+            int clusterErrors;
+            SnapAxis("R4-CLUSTER", ClusterCanonAxis(out clusterErrors), clusterErrors);
+            RequireCanon();
+        }
+
+        // valid-fixture snapshots must stay byte-identical on every mode and every run (BC red line)
+        internal static readonly string[] CanonExpected = new[]
+        {
+            "CANON R4-EQ2A:0 min=-17.5 max=367.5 interval=0",
+            "CANON R4-EQ2A:1 min=92.5 max=257.5 interval=0 errors=0",
+            "CANON R4-EQ4A:0 min=-30 max=630 interval=0",
+            "CANON R4-EQ4A:1 min=37.5 max=312.5 interval=0",
+            "CANON R4-EQ4A:2 min=37.5 max=312.5 interval=0",
+            "CANON R4-EQ4A:3 min=142.5 max=307.5 interval=0 errors=0",
+            "CANON R4-VOL min=450 max=1050 interval=62.5 errors=0",
+            "CANON R4-DD0 min=-210 max=10 interval=0 errors=0",
+            "CANON R4-DD1 min=-41.916168 max=1.996008 interval=0 errors=0",
+            "CANON R4-O min=0 max=1 interval=0 errors=0",
+            "CANON R4-OREP min=0 max=1 interval=0 errors=0",
+            "CANON R4-CLUSTER min=100 max=110 interval=0 errors=0"
+        };
+
+        private static void RequireCanon()
+        {
+            string all = TestSuite.Canon.ToString();
+            foreach (string expected in CanonExpected)
+            {
+                TestSuite.Require(all.Contains(expected), "R4-CTL: canon drift, expected line: " + expected);
+            }
         }
 
         private static void Equity(string tag, (decimal, DateTime)[] seeds)
@@ -864,8 +942,9 @@ namespace Bug0882RedUnits
             }
         }
 
-        private static Axis ClusterCanonAxis()
+        private static Axis ClusterCanonAxis(out int errors)
         {
+            int[] counter = new int[1];
             HorizontalVolume volume = new HorizontalVolume("bug0882-canon");
             for (int i = 0; i < 3; i++)
             {
@@ -880,6 +959,15 @@ namespace Bug0882RedUnits
             volume.VolumeClusterLines.Add(tail);
 
             ChartClusterPainter painter = new ChartClusterPainter("bug0882-canon", StartProgram.IsTester, volume);
+            errors = 0;
+            // without a subscription the painter Error falls into the ServerMaster fallback and vanishes
+            painter.LogMessageEvent += delegate (string message, LogMessageType type)
+            {
+                if (type == LogMessageType.Error)
+                {
+                    counter[0]++;
+                }
+            };
             Chart chart = (Chart)TestSuite.Field(painter, "_chart");
             Axis axisX2 = chart.ChartAreas[0].AxisX2;
             axisX2.Minimum = 50;
@@ -888,6 +976,7 @@ namespace Bug0882RedUnits
             chart.ChartAreas[0].AxisY.ScaleView.Position = 0;
             chart.ChartAreas[0].AxisY.ScaleView.Size = 1.5;
             painter.GetType().GetMethod("ResizeYAxis", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(painter, null);
+            errors = counter[0];
             return axisX2;
         }
 
@@ -930,6 +1019,8 @@ namespace Bug0882RedUnits
             TestSuite.Require(axisX2.Minimum == 105 && axisX2.Maximum == 105,
                 "R5: flat [105,105] must be assigned, got " + TestSuite.R(axisX2.Minimum) + "/" + TestSuite.R(axisX2.Maximum));
             SnapAxis("R5-FLAT", axisX2, errors);
+            TestSuite.Require(TestSuite.Canon.ToString().Contains("CANON R5-FLAT min=105 max=105 interval=0 errors=0"),
+                "R5: canon line drift from the rework pin");
         }
 
         private static HorizontalVolumeLine Line(decimal price)
@@ -949,6 +1040,209 @@ namespace Bug0882RedUnits
             }
             TestSuite.CanonLine(line);
             Console.WriteLine("      " + line);
+        }
+    }
+
+    // ---------- U8: reject-branch taxonomy, one Error per call, non-zoom, equity x4, Interval ----------
+    internal static class TaxonomySuite
+    {
+        private static HorizontalVolumeLine Line(decimal price)
+        {
+            HorizontalVolumeLine line = new HorizontalVolumeLine();
+            line.Price = price;
+            return line;
+        }
+
+        private static void Snap(string tag, double min, double max, int errors)
+        {
+            CanonSuiteSnap(tag, min, max, errors);
+        }
+
+        private static void CanonSuiteSnap(string tag, double min, double max, int errors)
+        {
+            string line = "CANON " + tag + " min=" + TestSuite.R(min) + " max=" + TestSuite.R(max) + " interval=0 errors=" + errors;
+            TestSuite.CanonLine(line);
+            Console.WriteLine("      " + line);
+        }
+
+        internal static void Execute()
+        {
+            // rejected pairs: the guard logs exactly one Error per ResizeYAxis call and keeps prior bounds
+            ProbePainter("U8-SENTINEL", new[] { (100m, TestSuite.Dm - 1000000000000m) },
+                TestSuite.D2Pow96, 1);
+            // flat at a price casting above the bound stays rejected by the flat exemption size check
+            ProbePainter("U8-FLATHI", new[] { (TestSuite.Dm - 1m, TestSuite.Dm - 1m) },
+                TestSuite.D2Pow96, 1);
+            // declared behavior change: base assigned the silent [0,0] degenerate pair, the fix logs one Error
+            ProbePainter("U8-FLAT0", new[] { (0m, 0m) }, 0.0, 1);
+            // non-zoom pass: full window over valid prices must assign silently through the guard
+            ProbePainterNoZoom();
+            // negative-flat probe: ResizeYAxis seeds max=0, so a flat negative price yields [-5,0] and passes the guard
+            ProbePainterNegFlat();
+            ProbeEquityFourAreas();
+            ProbeVolumeInterval();
+        }
+
+        private static ChartClusterPainter NewPainter(string name, (decimal Min, decimal Max)[] clusters, int tailNumCluster)
+        {
+            HorizontalVolume volume = new HorizontalVolume(name);
+            for (int i = 0; i < clusters.Length; i++)
+            {
+                HorizontalVolumeCluster cluster = (HorizontalVolumeCluster)RuntimeHelpers.GetUninitializedObject(typeof(HorizontalVolumeCluster));
+                TestSuite.Inject(cluster, "NumCluster", i);
+                TestSuite.Inject(cluster, "_maxPriceLine", Line(clusters[i].Max));
+                TestSuite.Inject(cluster, "_minPriceLine", Line(clusters[i].Min));
+                volume.VolumeClusters.Add(cluster);
+            }
+            HorizontalVolumeLine tail = Line(clusters[clusters.Length - 1].Min);
+            TestSuite.Inject(tail, "NumCluster", tailNumCluster);
+            volume.VolumeClusterLines.Add(tail);
+            return new ChartClusterPainter(name, StartProgram.IsTester, volume);
+        }
+
+        // one cluster in view (ScaleView.Size 1.5 truncates to one step): one ResizeYAxis call, one verdict
+        private static void ProbePainter(string tag, (decimal Min, decimal Max)[] cluster, double redValue, int greenErrorsExpected)
+        {
+            ChartClusterPainter painter = NewPainter("bug0882-u8-" + tag, cluster, 0);
+            int errors = 0;
+            painter.LogMessageEvent += delegate (string message, LogMessageType type)
+            {
+                if (type == LogMessageType.Error)
+                {
+                    errors++;
+                }
+            };
+            Chart chart = (Chart)TestSuite.Field(painter, "_chart");
+            Axis axisX2 = chart.ChartAreas[0].AxisX2;
+            axisX2.Minimum = 50;
+            axisX2.Maximum = 1000;
+            chart.ChartAreas[0].AxisY.ScaleView.Position = 0;
+            chart.ChartAreas[0].AxisY.ScaleView.Size = 1.5;
+            painter.GetType().GetMethod("ResizeYAxis", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(painter, null);
+
+            if (TestSuite.GreenRun)
+            {
+                TestSuite.Require(errors == greenErrorsExpected, tag + " green: expected " + greenErrorsExpected + " Error per call, got " + errors);
+                TestSuite.Require(axisX2.Minimum == 50 && axisX2.Maximum == 1000,
+                    tag + " green: rejected pair must keep prior bounds, got " + TestSuite.R(axisX2.Minimum) + "/" + TestSuite.R(axisX2.Maximum));
+                Snap(tag, axisX2.Minimum, axisX2.Maximum, errors);
+                return;
+            }
+            TestSuite.Require(errors == 0, tag + ": base must assign silently without inline Error, got " + errors);
+            TestSuite.Require(axisX2.Maximum == redValue,
+                tag + ": base leak expected AxisX2.Maximum=" + TestSuite.R(redValue) + ", got " + TestSuite.R(axisX2.Maximum));
+            Snap(tag, axisX2.Minimum, axisX2.Maximum, errors);
+        }
+
+        private static void ProbePainterNoZoom()
+        {
+            ChartClusterPainter painter = NewPainter("bug0882-u8-nozoom",
+                new[] { (100m, 110m), (101m, 111m), (102m, 112m) }, 2);
+            int errors = 0;
+            painter.LogMessageEvent += delegate (string message, LogMessageType type)
+            {
+                if (type == LogMessageType.Error)
+                {
+                    errors++;
+                }
+            };
+            Chart chart = (Chart)TestSuite.Field(painter, "_chart");
+            Axis axisX2 = chart.ChartAreas[0].AxisX2;
+            axisX2.Minimum = 50;
+            axisX2.Maximum = 1000;
+            // ScaleView.Size stays NaN: the non-zoom branch spans all clusters via the tail line
+            painter.GetType().GetMethod("ResizeYAxis", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(painter, null);
+            TestSuite.Require(errors == 0, "U8-NOZOOM: valid full window must not log Error, got " + errors);
+            TestSuite.Require(axisX2.Minimum == 100 && axisX2.Maximum == 112,
+                "U8-NOZOOM: full window must assign real bounds, got " + TestSuite.R(axisX2.Minimum) + "/" + TestSuite.R(axisX2.Maximum));
+            Snap("U8-NOZOOM", axisX2.Minimum, axisX2.Maximum, errors);
+        }
+
+        private static void ProbePainterNegFlat()
+        {
+            ChartClusterPainter painter = NewPainter("bug0882-u8-negf", new[] { (-5m, -5m) }, 0);
+            int errors = 0;
+            painter.LogMessageEvent += delegate (string message, LogMessageType type)
+            {
+                if (type == LogMessageType.Error)
+                {
+                    errors++;
+                }
+            };
+            Chart chart = (Chart)TestSuite.Field(painter, "_chart");
+            Axis axisX2 = chart.ChartAreas[0].AxisX2;
+            axisX2.Minimum = 50;
+            axisX2.Maximum = 1000;
+            chart.ChartAreas[0].AxisY.ScaleView.Position = 0;
+            chart.ChartAreas[0].AxisY.ScaleView.Size = 1.5;
+            painter.GetType().GetMethod("ResizeYAxis", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(painter, null);
+            // fact: ResizeYAxis seeds max=0, so a flat negative price is not a flat pair for the guard
+            TestSuite.Require(errors == 0, "U8-NEGF: not a reject branch (max seeds at 0), unexpected Error: " + errors);
+            TestSuite.Require(axisX2.Minimum == -5 && axisX2.Maximum == 0,
+                "U8-NEGF: expected [-5,0] on both modes, got " + TestSuite.R(axisX2.Minimum) + "/" + TestSuite.R(axisX2.Maximum));
+            Snap("U8-NEGF", axisX2.Minimum, axisX2.Maximum, errors);
+        }
+
+        private static void ProbeEquityFourAreas()
+        {
+            List<string> log = new List<string>();
+            object ui = JournalSuite.NewUi(log);
+            // >1 year span selects the 4-area layout; max profit pins the padded bound onto 2^96
+            List<Position> positions = JournalSuite.Positions(
+                (TestSuite.EqP1, new DateTime(2024, 2, 2)),
+                (TestSuite.EqP2, new DateTime(2026, 1, 5)));
+            typeof(JournalUi).GetMethod("PaintProfitOnChart", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(ui, new object[] { positions });
+            Chart equity = (Chart)TestSuite.Field(ui, "_chartEquity");
+            TestSuite.Require(equity != null && equity.ChartAreas.Count == 4,
+                "U8-EQ4: 4-area layout expected, got " + (equity == null ? 0 : equity.ChartAreas.Count));
+            int errors = JournalSuite.ErrorCount(log);
+            double max3 = equity.ChartAreas[3].AxisY2.Maximum;
+            TestSuite.CanonLine("CANON U8-EQ4 areas=4 max3=" + TestSuite.R(max3) + " errors=" + errors);
+            Console.WriteLine("      CANON U8-EQ4 areas=4 max3=" + TestSuite.R(max3) + " errors=" + errors);
+            if (TestSuite.GreenRun)
+            {
+                for (int i = 0; i < 4; i++)
+                {
+                    TestSuite.Require(double.IsNaN(equity.ChartAreas[i].AxisY2.Maximum),
+                        "U8-EQ4 green: area " + i + " must keep auto bounds after reject, got " + TestSuite.R(equity.ChartAreas[i].AxisY2.Maximum));
+                }
+                TestSuite.Require(errors == 4, "U8-EQ4 green: one Error per rejected area (4), got " + errors);
+                return;
+            }
+            for (int i = 0; i < 4; i++)
+            {
+                TestSuite.Require(equity.ChartAreas[i].AxisY2.Maximum == TestSuite.D2Pow96,
+                    "U8-EQ4: area " + i + " must leak 2^96 on base, got " + TestSuite.R(equity.ChartAreas[i].AxisY2.Maximum));
+            }
+            TestSuite.Require(errors == 0, "U8-EQ4: base must stay silent, got " + errors + "; log=" + JournalSuite.Dump(log));
+            Console.WriteLine("      U8-EQ4 red: all 4 areas leaked the unrepresentable bound silently");
+        }
+
+        private static void ProbeVolumeInterval()
+        {
+            List<string> log = new List<string>();
+            object ui = JournalSuite.NewUi(log);
+            TestSuite.Inject(ui, "_chartVolume", new Chart());
+            List<decimal> volume = new List<decimal> { TestSuite.VolNearMax, TestSuite.VolNearMax / 2 };
+            List<DateTime> times = new List<DateTime> { new DateTime(2026, 1, 10), new DateTime(2026, 1, 11) };
+            typeof(JournalUi).GetMethod("PaintValuesVolume", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(ui, new object[] { volume, "T1", System.Drawing.Color.Blue, times });
+            Chart chart = (Chart)TestSuite.Field(ui, "_chartVolume");
+            TestSuite.Require(chart.ChartAreas.Count == 1, "U8-INTVL: volume area missing");
+            double interval = chart.ChartAreas[0].AxisY2.Interval;
+            int errors = JournalSuite.ErrorCount(log);
+            string intvlLine = "CANON U8-INTVL interval=" + TestSuite.R(interval) + " errors=" + errors;
+            TestSuite.CanonLine(intvlLine);
+            Console.WriteLine("      " + intvlLine);
+            if (TestSuite.GreenRun)
+            {
+                TestSuite.Require(errors == 1, "U8-INTVL green: exactly one reject Error, got " + errors);
+                TestSuite.Require(interval == 0, "U8-INTVL green: Interval must not be recomputed on reject, got " + TestSuite.R(interval));
+                return;
+            }
+            TestSuite.Require(errors == 0, "U8-INTVL: base silent, got " + errors);
+            TestSuite.Require(interval > 0, "U8-INTVL: base recomputes Interval from the rejected pair, got " + TestSuite.R(interval));
         }
     }
 }

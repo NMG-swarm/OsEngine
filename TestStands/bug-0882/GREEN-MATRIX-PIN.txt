@@ -1,0 +1,34 @@
+bug-0882 GREEN matrix pin (pinned on fix/bug-0882 prod tip c5ae82a2b content, greenpin dll f5e52f9c)
+greenpin_dll_sha256=f5e52f9c580e705c707e4869f1e6e24aea946bc6904ab718b4c118b86cf6821e
+greenpin_f4b_superseded_sha256=f381565c75790bf2e28e0f6c43d2e6f8318c271779894c45a394f81ebf9f813a
+matrix_sha256=a7f92c94d854cd0e26174ff0ef16b3553666f292523e00cbc1a8d6cfb08fdfe8
+matrix_lineage=
+90f86868f6702fed19e63c2a271de4f1f931c3cdcd3d5f32b3a40f434cd43818 = pre-U8 harness (runC/runD, F4v)
+a7f92c94d854cd0e26174ff0ef16b3553666f292523e00cbc1a8d6cfb08fdfe8 = F5 gap-closure harness: +U8 taxonomy rows, +T0 span/+Inf, DD0/CLUSTER errors= counter
+note: row PASS here means the FIXED behavior holds: guard clamps, one Error per rejected call, R4 canon bit-identical to RED
+note: harness Require compares MATRIX_SHA256 with the active mode constant in Program.cs (G1); drift fails the run
+statuses=
+T0=PASS,R1-C=PASS,R1-Cb=PASS,R2-Ja=PASS,R2-Jv=PASS,R2-Jb=PASS,R3-O=PASS,R3-R=PASS,R4-CTL=PASS,R5=PASS,U8=PASS
+row_facts=
+U8=SENTINEL/FLATHI/FLAT0 each exactly one Error per call and prior bounds kept (50/1000); NOZOOM 100/112 silent; NEGF [-5,0] silent (not a reject branch, max seeds at 0); EQ4 all 4 areas keep auto bounds with 4 Errors; INTVL Interval stays 0 with one Error
+canon=
+CANON R4-EQ2A:0 min=-17.5 max=367.5 interval=0
+CANON R4-EQ2A:1 min=92.5 max=257.5 interval=0 errors=0
+CANON R4-EQ4A:0 min=-30 max=630 interval=0
+CANON R4-EQ4A:1 min=37.5 max=312.5 interval=0
+CANON R4-EQ4A:2 min=37.5 max=312.5 interval=0
+CANON R4-EQ4A:3 min=142.5 max=307.5 interval=0 errors=0
+CANON R4-VOL min=450 max=1050 interval=62.5 errors=0
+CANON R4-DD0 min=-210 max=10 interval=0 errors=0
+CANON R4-DD1 min=-41.916168 max=1.996008 interval=0 errors=0
+CANON R4-O min=0 max=1 interval=0 errors=0
+CANON R4-OREP min=0 max=1 interval=0 errors=0
+CANON R4-CLUSTER min=100 max=110 interval=0 errors=0
+CANON R5-FLAT min=105 max=105 interval=0 errors=0
+CANON U8-SENTINEL min=50 max=1000 interval=0 errors=1
+CANON U8-FLATHI min=50 max=1000 interval=0 errors=1
+CANON U8-FLAT0 min=50 max=1000 interval=0 errors=1
+CANON U8-NOZOOM min=100 max=112 interval=0 errors=0
+CANON U8-NEGF min=-5 max=0 interval=0 errors=0
+CANON U8-EQ4 areas=4 max3=NaN errors=4
+CANON U8-INTVL interval=0 errors=1

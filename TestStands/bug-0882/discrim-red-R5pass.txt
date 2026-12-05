@@ -1,0 +1,93 @@
+== bug-0882 axis-bounds units | mode=red revision=35a89cdccbb2a22e6d5ec05e7c553fac1204868c ==
+== 1. worktree @ fix/bug-0882, engine code must equal 35a89cdccbb2a22e6d5ec05e7c553fac1204868c ==
+engine-gate: base-diff skipped (SkipBaseDiff); redpin sha-gate is the truth
+engine-gate=ok branch=fix/bug-0882 HEAD=f8515cb6cdf98cea9ce4e47f6b9c9546173c618e base=35a89cdccbb2a22e6d5ec05e7c553fac1204868c
+== 2-4 skipped: existing immutable red pin used (SkipEngineBuild) ==
+PIN_SHA256=c1ed082f4e081965bdf9aa56be69baba9ba43ee6c5498a2b2dbf23b02b27395a
+_SHA256=c1ed082f4e081965bdf9aa56be69baba9ba43ee6c5498a2b2dbf23b02b27395a gate=ok (sha matches red-PIN.txt)
+== 5. build harness against pinned dll ==
+[harness]   ?????????????????????? ???????????????? ?????? ????????????????????????????...
+[harness]   ?????? ?????????????? ?????????????????? ?????? ????????????????????????????.
+[harness]   Bug0882RedUnits -> C:\Users\Worker\source\repos\nmg\NMG.App\bin\Debug\Deploy\dcc52e861654429a967857c25969a179\App\Fixer\Artifacts\Tests\bug-0882\bin\Debug\net10.0-windows\Bug0882RedUnits.dll
+[harness] 
+[harness] ???????????? ?????????????? ??????????????????.
+[harness]     ????????????????????????????: 0
+[harness]     ????????????: 0
+[harness] 
+[harness] ???????????? ?????????????? 00:00:01.51
+HARNESS_OSENGINE_SHA256=c1ed082f4e081965bdf9aa56be69baba9ba43ee6c5498a2b2dbf23b02b27395a gate=ok
+== 6. run (red) ==
+== bug-0882 RED matrix, mode=red ==
+ROW T0 PASS AxisBoundsGuard contract
+      R1-C passes: AxisViewChanged-handler=True + direct ResizeYAxis
+ROW R1-C PASS cluster ResizeYAxis sentinel leak (both passes)
+      R1-Cb probe paint: ChartControl.Paint not visible, skipped
+      R1-Cb inverted leak: persisted=True channels=silent
+      R1-Cb ordered leak channels: silent (X2 cast skipped on base; coverage via R2/R3 same mechanism)
+ROW R1-Cb PASS cluster leaks persist (inverted+ordered), channels reported
+      R2-Ja evidence: System.OverflowException stack=at System.Windows.Forms.DataVisualization.Charting.Axis.FillLabels(Boolean removeFirstRow)
+ROW R2-Ja PASS equity :1508/:1531 assign 2^96, zero inline Error, recast throws
+      R2-Jv probe: recalculate no throw (AxisY2 disabled -> skipped)
+ROW R2-Jv PASS volume site :1995 assigns 2^96, zero Error
+      R2-Jb evidence: System.OverflowException stack=at System.Windows.Forms.DataVisualization.Charting.Axis.FillLabels(Boolean removeFirstRow)
+ROW R2-Jb PASS dd site :2264 assigns -8.319e28, one :2316 noise Error
+      R3-O points=1 bounds=0/7.922816251426434E+28
+      R3-O evidence: System.OverflowException stack=at System.Windows.Forms.DataVisualization.Charting.Axis.RoundedValues(Double inter, Boolean shouldStartFromZero, Boolean autoMax, Boolean autoMin, Double& min, Double& max)
+ROW R3-O PASS OptimizerUi :4491 assigns 2^96
+      R3-R points=1 bounds=0/7.922816251426434E+28
+      R3-R evidence: System.OverflowException stack=at System.Windows.Forms.DataVisualization.Charting.Axis.RoundedValues(Double inter, Boolean shouldStartFromZero, Boolean autoMax, Boolean autoMin, Double& min, Double& max)
+ROW R3-R PASS OptimizerReportUi :1304 assigns 2^96
+      CANON R4-EQ2A:0 min=-17.5 max=367.5 interval=0
+      CANON R4-EQ2A:1 min=92.5 max=257.5 interval=0 errors=0
+      CANON R4-EQ4A:0 min=-30 max=630 interval=0
+      CANON R4-EQ4A:1 min=37.5 max=312.5 interval=0
+      CANON R4-EQ4A:2 min=37.5 max=312.5 interval=0
+      CANON R4-EQ4A:3 min=142.5 max=307.5 interval=0 errors=0
+      CANON R4-VOL min=450 max=1050 interval=62.5 errors=0
+      CANON R4-DD0 min=-210 max=10 interval=0 errors=0
+      CANON R4-DD1 min=-41.916168 max=1.996008 interval=0 errors=0
+      CANON R4-O min=0 max=1 interval=0 errors=0
+      CANON R4-OREP min=0 max=1 interval=0 errors=0
+      CANON R4-CLUSTER min=100 max=110 interval=0 errors=0
+ROW R4-CTL PASS valid-fixture canonical snapshots, 10 sites
+      CANON R5-FLAT min=105 max=105 interval=0 errors=0
+ROW R5 PASS flat cluster window assigns degenerate pair with zero Error
+      CANON U8-SENTINEL min=100 max=7.922816251426434E+28 interval=0 errors=0
+      CANON U8-FLATHI min=7.922816251426434E+28 max=7.922816251426434E+28 interval=0 errors=0
+      CANON U8-FLAT0 min=0 max=0 interval=0 errors=0
+      CANON U8-NOZOOM min=100 max=112 interval=0 errors=0
+      CANON U8-NEGF min=-5 max=0 interval=0 errors=0
+      CANON U8-EQ4 areas=4 max3=7.922816251426434E+28 errors=0
+      U8-EQ4 red: all 4 areas leaked the unrepresentable bound silently
+      CANON U8-INTVL interval=4.715962054420496E+27 errors=0
+ROW U8 PASS reject-branch taxonomy: one Error per painter call, equity x4, Interval
+CANON R4-EQ2A:0 min=-17.5 max=367.5 interval=0
+CANON R4-EQ2A:1 min=92.5 max=257.5 interval=0 errors=0
+CANON R4-EQ4A:0 min=-30 max=630 interval=0
+CANON R4-EQ4A:1 min=37.5 max=312.5 interval=0
+CANON R4-EQ4A:2 min=37.5 max=312.5 interval=0
+CANON R4-EQ4A:3 min=142.5 max=307.5 interval=0 errors=0
+CANON R4-VOL min=450 max=1050 interval=62.5 errors=0
+CANON R4-DD0 min=-210 max=10 interval=0 errors=0
+CANON R4-DD1 min=-41.916168 max=1.996008 interval=0 errors=0
+CANON R4-O min=0 max=1 interval=0 errors=0
+CANON R4-OREP min=0 max=1 interval=0 errors=0
+CANON R4-CLUSTER min=100 max=110 interval=0 errors=0
+CANON R5-FLAT min=105 max=105 interval=0 errors=0
+CANON U8-SENTINEL min=100 max=7.922816251426434E+28 interval=0 errors=0
+CANON U8-FLATHI min=7.922816251426434E+28 max=7.922816251426434E+28 interval=0 errors=0
+CANON U8-FLAT0 min=0 max=0 interval=0 errors=0
+CANON U8-NOZOOM min=100 max=112 interval=0 errors=0
+CANON U8-NEGF min=-5 max=0 interval=0 errors=0
+CANON U8-EQ4 areas=4 max3=7.922816251426434E+28 errors=0
+CANON U8-INTVL interval=4.715962054420496E+27 errors=0
+
+MATRIX_SHA256=b5a721432059c0dcb0a94dd69608e2e71a300df49669804e718bce2bc25e3797
+MATRIX_REQUIRE=ok
+THROWS_TOTAL=5
+FAILS_TOTAL=0
+MATRIX_MATCH_EXPECTED=RED-EXPECTED
+EXITCODE=0
+PHASE_EXIT=0
+PIN_FILE=C:\Users\Worker\source\repos\nmg\NMG.App\bin\Debug\Deploy\dcc52e861654429a967857c25969a179\App\Fixer\Artifacts\Tests\bug-0882\RED-PIN.txt untouched (supplied/skip-build run; pins are rewritten only by full builds)
+OUT_LOG=C:\Users\Worker\source\repos\nmg\NMG.App\bin\Debug\Deploy\dcc52e861654429a967857c25969a179\App\Fixer\Artifacts\Tests\bug-0882\discrim-red-R5pass.txt

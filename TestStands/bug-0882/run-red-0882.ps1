@@ -16,6 +16,10 @@ param(
     [string]$Branch = 'fix/bug-0882',
     [string]$PrBase = 'origin/master',
     [switch]$SkipEngineBuild,
+    [switch]$SkipBaseDiff,
+    [string]$PinnedDll = '',
+    [string]$ExpectDllSha = '',
+    [string]$ExpectHead = '',
     [string]$OutLog = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -38,12 +42,20 @@ git -C $Worktree restore . 2>&1 | Out-Null
 $ErrorActionPreference = $prevEap
 $wtBranch = (git -C $Worktree rev-parse --abbrev-ref HEAD).Trim()
 if ($wtBranch -ne $Branch) { throw "worktree branch $wtBranch != $Branch" }
-if ($Mode -eq 'red') {
+if ($ExpectHead) {
+    $headNow = (git -C $Worktree rev-parse HEAD).Trim()
+    if ($headNow -ne $ExpectHead) { throw "ExpectHead gate: HEAD $headNow != expected $ExpectHead" }
+    Log "ExpectHead gate=ok HEAD=$headNow"
+}
+if ($Mode -eq 'red' -and -not $SkipBaseDiff) {
     $engDiff = git -C $Worktree diff --name-only $Revision -- project/
     if ($LASTEXITCODE -ne 0) { throw "engine-gate diff failed RC=$LASTEXITCODE" }
     $engUntracked = git -C $Worktree ls-files --others --exclude-standard -- project/ | Where-Object { $_ -notmatch '^(project/OsEngine/(bin|obj)/|project/.*\.dll$)' -and $_ -notmatch '/(bin|obj)/' }
     if ($engDiff) { throw "engine-gate: project/ differs from RED base:`n$engDiff" }
     if ($engUntracked) { throw "engine-gate: untracked sources under project/:`n$engUntracked" }
+} elseif ($Mode -eq 'red') {
+    # after prod commits land on the branch the red run is pinned by redpin bytes, not by a base diff of project/
+    Log 'engine-gate: base-diff skipped (SkipBaseDiff); redpin sha-gate is the truth'
 } else {
     # PR-form gate: exactly the four declared files of the 0882 PR, none outside.
     # TestStands/bug-0882 harness files ride test-commits on the branch and are not PR content (PR goes from prod-only fix/bug-0882-pr).
@@ -58,16 +70,28 @@ Log "engine-gate=ok branch=$wtBranch HEAD=$((git -C $Worktree rev-parse HEAD).Tr
 
 $redDllPath = Join-Path (Join-Path $PSScriptRoot 'redpin') 'OsEngine.dll'
 $engineBin = Join-Path $Worktree 'project\OsEngine\bin\Debug'
-if ($Mode -eq 'red' -and $SkipEngineBuild) {
-    # deterministic engine build is per-HEAD state-dependent; the frozen pin (35a89cd base) is the truth
-    Log "== 2-4 skipped: existing immutable RED pin used (SkipEngineBuild) =="
-    if (-not (Test-Path $redDllPath)) { throw 'skip-build: redpin missing' }
-    $builtHash = (Get-FileHash $redDllPath -Algorithm SHA256).Hash
+if ($PinnedDll) {
+    # discrimination run: harness builds against one supplied immutable dll; no engine build, no pin writes
+    Log "== 2-4 skipped: supplied immutable dll (discrimination run) =="
+    if (-not (Test-Path $PinnedDll)) { throw "PinnedDll missing: $PinnedDll" }
+    $builtHash = (Get-FileHash $PinnedDll -Algorithm SHA256).Hash
+    Log "SUPPLIED_DLL_SHA256=$($builtHash.ToLower())"
+    if ($ExpectDllSha -and ($builtHash.ToLower() -ne $ExpectDllSha.ToLower())) { throw "ExpectDllSha gate: supplied $builtHash != $ExpectDllSha" }
+    if ($ExpectDllSha) { Log "ExpectDllSha gate=ok" }
+    $pinnedDll = (Resolve-Path $PinnedDll).Path
+    $noPinWrite = $true
+} elseif ($SkipEngineBuild) {
+    # deterministic engine build is per-HEAD state-dependent; the frozen pin is the truth
+    Log "== 2-4 skipped: existing immutable $Mode pin used (SkipEngineBuild) =="
+    $pinDll = if ($Mode -eq 'red') { $redDllPath } else { Join-Path (Join-Path $PSScriptRoot 'greenpin') 'OsEngine.dll' }
+    if (-not (Test-Path $pinDll)) { throw "skip-build: ${Mode}pin missing" }
+    $builtHash = (Get-FileHash $pinDll -Algorithm SHA256).Hash
     Log "PIN_SHA256=$($builtHash.ToLower())"
-    $pinTxt0 = Join-Path $PSScriptRoot 'RED-PIN.txt'
-    if ((Test-Path $pinTxt0) -and ((Get-Content $pinTxt0 -First 1).Trim() -ne $builtHash.ToLower())) { throw 'skip-build: RED-PIN.txt != redpin file' }
-    Log "REDPIN_SHA256=$($builtHash.ToLower()) gate=ok (sha matches RED-PIN.txt)"
-    $pinnedDll = $redDllPath
+    $pinTxt0 = Join-Path $PSScriptRoot ($prefix.ToUpper() + '-PIN.txt')
+    if ((Test-Path $pinTxt0) -and ((Get-Content $pinTxt0 -First 1).Trim() -ne $builtHash.ToLower())) { throw "skip-build: $prefix PIN.txt != pin file" }
+    Log "${prefix.ToUpper()}_SHA256=$($builtHash.ToLower()) gate=ok (sha matches $prefix-PIN.txt)"
+    $pinnedDll = $pinDll
+    $noPinWrite = $true
 } else {
 Log "== 2. OsEngine build (clean obj, no-incremental, nodeReuse off; VCS revision stripped for commit-independent pin) =="
 $proj = Join-Path $Worktree 'project\OsEngine\OsEngine.csproj'
@@ -127,6 +151,31 @@ if ($Mode -eq 'red') {
         Log "redpin-gate=ok (rebuild reproduces the pinned bytes)"
     }
     $pinnedDll = $redDll
+} else {
+    # same bytes rebuild from any test-only commit on the branch (project/ is unchanged by them)
+    $greenDir = Join-Path $PSScriptRoot 'greenpin'
+    $greenDll = Join-Path $greenDir 'OsEngine.dll'
+    $greenTxt = Join-Path $PSScriptRoot 'GREEN-PIN.txt'
+    if (-not (Test-Path $greenDll)) {
+        if ((Test-Path $greenTxt) -and ((Get-Content $greenTxt -First 1).Trim() -ne $builtHash.ToLower())) { throw "greenpin freeze: GREEN-PIN.txt pre-pins $($builtHash.ToLower())" }
+        New-Item -ItemType Directory -Force -Path $greenDir | Out-Null
+        Copy-Item $built $greenDll
+        $ginfo = @(
+            "bug-0882 GREEN pin, built from fix/bug-0882 (prod tip c5ae82a2b content) on $((Get-Date -Format 'yyyy-MM-dd HH:mm'))",
+            'OsEngine.dll sha256=' + $builtHash.ToLower(),
+            'vendor-gate passed (blob ' + $blobHash.ToLower() + ')',
+            'per-build greenpin-gate: each rebuild sha must equal this pin'
+        )
+        [IO.File]::WriteAllLines((Join-Path $greenDir 'greenpin-info.txt'), $ginfo, [Text.Encoding]::ASCII)
+        Log "GREENPIN_FROZEN=$greenDll"
+    } else {
+        $greenHash = (Get-FileHash $greenDll -Algorithm SHA256).Hash
+        Log "GREENPIN_SHA256=$($greenHash.ToLower())"
+        if ($greenHash -ne $builtHash) { throw "greenpin-gate: rebuild $builtHash != immutable greenpin $greenHash" }
+        if ((Test-Path $greenTxt) -and ((Get-Content $greenTxt -First 1).Trim() -ne $builtHash.ToLower())) { throw "greenpin-gate: GREEN-PIN.txt != rebuild sha" }
+        Log "greenpin-gate=ok (rebuild reproduces the pinned bytes)"
+    }
+    $pinnedDll = $greenDll
 }
 }
 
@@ -154,7 +203,11 @@ foreach ($ol in $outLines) { Log ([string]$ol) }
 Log "PHASE_EXIT=$rc"
 
 $pinFile = Join-Path $PSScriptRoot ($prefix.ToUpper() + '-PIN.txt')
+if ($noPinWrite) {
+    Log "PIN_FILE=$pinFile untouched (supplied/skip-build run; pins are rewritten only by full builds)"
+} else {
 [IO.File]::WriteAllText($pinFile, $builtHash.ToLower() + [Environment]::NewLine, [Text.Encoding]::ASCII)
 Log "PIN_FILE=$pinFile"
+}
 Log "OUT_LOG=$OutLog"
 exit $rc
