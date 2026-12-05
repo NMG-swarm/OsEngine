@@ -3943,7 +3943,7 @@ namespace OsEngine.Market.Servers
         {
             while (true)
             {
-                await Task.Delay(2000);
+                await Task.Delay(2000).ConfigureAwait(false);
 
                 if (IsDeleted == true)
                 {
@@ -3966,7 +3966,48 @@ namespace OsEngine.Market.Servers
                 }
 
                 _needToBeepOnTrade = false;
-                SystemSounds.Asterisk.Play();
+                TryStartTradeBeep();
+            }
+        }
+
+        internal static Action TradeBeepAction = () => SystemSounds.Asterisk.Play();
+
+        // Process-wide gate: N servers leak one stuck beep thread each on hung audio, capped to one total.
+        private static int _tradeBeepInFlight;
+
+        private static void TryStartTradeBeep()
+        {
+            if (Interlocked.CompareExchange(ref _tradeBeepInFlight, 1, 0) != 0)
+            {
+                return;
+            }
+
+            try
+            {
+                new Thread(RunTradeBeep) { IsBackground = true, Name = "TradeBeep" }.Start();
+            }
+            catch (Exception error)
+            {
+                Interlocked.Exchange(ref _tradeBeepInFlight, 0);
+                ServerMaster.SendNewLogMessage(error.ToString(), LogMessageType.Error);
+            }
+        }
+
+        private static void RunTradeBeep()
+        {
+            try
+            {
+                TradeBeepAction();
+            }
+            catch (Exception error)
+            {
+                // The gate is released before the journal write: a blocked logger must not hold it.
+                Interlocked.Exchange(ref _tradeBeepInFlight, 0);
+                ServerMaster.SendNewLogMessage(error.ToString(), LogMessageType.Error);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _tradeBeepInFlight, 0);
             }
         }
 
