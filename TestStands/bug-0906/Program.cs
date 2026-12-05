@@ -12,11 +12,13 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -49,7 +51,9 @@ namespace Bug0906Red
             Noop,
             Sleep,
             Sticky,
-            ThrowOnceThenCount
+            ThrowOnceThenCount,
+            StickyForever,
+            ThrowAlways
         }
 
         private static SeamMode _seamMode;
@@ -57,6 +61,12 @@ namespace Bug0906Red
         private static int _seamCalls;
         private static int _throwArmed;
         private static readonly ManualResetEventSlim StickyHold = new ManualResetEventSlim(true);
+        private static string _mode = "all";
+        private static string _childPhase = "idle";
+        private static int _callsAtRelease;
+        private static volatile bool _cascadeRelay;
+        private static volatile bool _logChannelFails;
+        private static int _relayCount;
 
         private sealed class TestFail : Exception
         {
@@ -73,6 +83,8 @@ namespace Bug0906Red
         private static int Main(string[] args)
         {
             Console.OutputEncoding = System.Text.Encoding.UTF8;
+            if (args.Length > 0) _mode = args[0];
+            if (args.Length > 1 && (args[1] == "idle" || args[1] == "stuck")) _childPhase = args[1];
             for (int i = 0; i < args.Length - 1; i++)
             {
                 if (args[i] == "--engine-bin") { _engineBin = args[i + 1]; i++; }
@@ -131,6 +143,12 @@ namespace Bug0906Red
 
         private static void RunAll()
         {
+            if (_mode == "child-s6" || _mode == "child-s7" || _mode == "child-s7x")
+            {
+                RunChild();
+                return;
+            }
+
             List<(string Id, string Status, string Reason)> rows = new List<(string, string, string)>();
             int exit = 0;
             try
@@ -138,11 +156,18 @@ namespace Bug0906Red
                 _dispatcher.Invoke(Bootstrap);
 
                 Add(rows, ref exit, "P0-characterization", TestCharacterizationPin);
+                Add(rows, ref exit, "P1-sticky-cas", TestStickyCasPin);
                 Add(rows, ref exit, "T3", TestT3GateOff);
                 Add(rows, ref exit, "T1", TestT1UiAlive);
                 Add(rows, ref exit, "T2", TestT2StuckPumpCoalesce);
+                Add(rows, ref exit, "T6", TestT6ExactlyOneAfterRelease);
                 Add(rows, ref exit, "T4", TestT4StormCoalesce);
                 Add(rows, ref exit, "T5", TestT5PumpSurvivesSeamThrow);
+                Add(rows, ref exit, "T7", TestT7OffAfterOnSequence);
+                Add(rows, ref exit, "S6-idle", () => TestS6("idle"));
+                Add(rows, ref exit, "S6-stuck", () => TestS6("stuck"));
+                Add(rows, ref exit, "S7-cascade", TestS7Cascade);
+                Add(rows, ref exit, "S7-double-fail", TestS7DoubleFailure);
             }
             catch (Exception error)
             {
@@ -151,7 +176,7 @@ namespace Bug0906Red
             }
 
             Console.WriteLine();
-            Console.WriteLine("=== bug-0906 RED MATRIX (base=unfixed 3a0090d75, pin-mode=" + _pinMode + ") ===");
+            Console.WriteLine("=== bug-0906 MATRIX (base=fixed 6b093a888, pin-mode=" + _pinMode + ") ===");
             int pass = 0;
             int fail = 0;
             foreach ((string id, string status, string reason) in rows)
@@ -159,10 +184,141 @@ namespace Bug0906Red
                 if (status == "PASS") pass++; else fail++;
                 Console.WriteLine($"{id,-24} {status,-4}  {reason}");
             }
-            Console.WriteLine($"TOTAL pass={pass} fail={fail} green=NOT_RUN(no fix code on this base)");
+            Console.WriteLine($"TOTAL pass={pass} fail={fail}");
             Console.WriteLine($"EXIT={exit}");
             Console.Out.Flush();
             Environment.Exit(exit);
+        }
+
+        private static void ChildFail(string reason)
+        {
+            Console.WriteLine("CHILD_RESULT|FAIL|" + reason);
+            Console.Out.Flush();
+            Environment.Exit(3);
+        }
+
+        private static void RunChild()
+        {
+            try
+            {
+                _dispatcher.Invoke(Bootstrap);
+
+                if (_mode == "child-s6")
+                {
+                    InstallSeam();
+                    PrimeSettingsMaster.ErrorLogBeepIsActive = true;
+                    SetSeam(_childPhase == "stuck" ? SeamMode.StickyForever : SeamMode.Noop);
+                    FireErrors(1);
+                    int waited = 0;
+                    while (SeamCalls < 1 && waited < 3000)
+                    {
+                        Thread.Sleep(50);
+                        waited += 50;
+                    }
+
+                    if (SeamCalls < 1)
+                    {
+                        ChildFail("seam never entered, pump not alive");
+                    }
+
+                    Console.WriteLine("PUMP_ALIVE|calls=" + SeamCalls + "|phase=" + _childPhase);
+                    if (_childPhase == "idle")
+                    {
+                        Thread.Sleep(300);
+                        PingUi(1500);
+                    }
+
+                    Console.WriteLine("EXIT_INTENT|0");
+                    Console.Out.Flush();
+                    Environment.Exit(0);
+                }
+
+                if (_mode == "child-s7")
+                {
+                    _cascadeRelay = true;
+                    InstallSeam();
+                    PrimeSettingsMaster.ErrorLogBeepIsActive = true;
+                    SetSeam(SeamMode.ThrowAlways);
+                    FireErrors(3);
+                    int lastCalls = -1;
+                    int stableMs = 0;
+                    Stopwatch total = Stopwatch.StartNew();
+                    while (total.ElapsedMilliseconds < 25000)
+                    {
+                        Thread.Sleep(500);
+                        int now = SeamCalls;
+                        if (now == lastCalls)
+                        {
+                            stableMs += 500;
+                            if (stableMs >= 1500)
+                            {
+                                break;
+                            }
+                        }
+                        else
+                        {
+                            stableMs = 0;
+                            lastCalls = now;
+                        }
+                    }
+
+                    int calls = SeamCalls;
+                    int rowsCount = (int)_dispatcher.Invoke(() => ErrorGrid().Rows.Count);
+                    PingUi(1500);
+                    object shutdown = RequireMember("_errorLogShutDown").GetValue(null);
+                    int silentBase = SeamCalls;
+                    FireErrors(50);
+                    Thread.Sleep(1000);
+                    int silentDelta = SeamCalls - silentBase;
+
+                    if (calls < 2)
+                    {
+                        ChildFail($"cascade cycles not proven: seam calls={calls}");
+                    }
+
+                    if (!(bool)shutdown)
+                    {
+                        ChildFail("_errorLogShutDown did not fire during cascade");
+                    }
+
+                    if (rowsCount > 501)
+                    {
+                        ChildFail($"grid rows {rowsCount} exceed shutdown cap 501");
+                    }
+
+                    if (silentDelta != 0)
+                    {
+                        ChildFail($"beep after shutdown: seam calls +{silentDelta}, expected silence");
+                    }
+
+                    Console.WriteLine($"S7_RESULT|PASS|calls={calls}|rows={rowsCount}|cascade_ms={total.ElapsedMilliseconds}|relay={Volatile.Read(ref _relayCount)}|post_shutdown_delta={silentDelta}");
+                    Console.Out.Flush();
+                    Environment.Exit(0);
+                }
+
+                if (_mode == "child-s7x")
+                {
+                    _logChannelFails = true;
+                    InstallSeam();
+                    PrimeSettingsMaster.ErrorLogBeepIsActive = true;
+                    SetSeam(SeamMode.ThrowAlways);
+                    Console.WriteLine("S7X_SEAM|armed|log-channel=poisoned");
+                    Console.Out.Flush();
+                    FireErrors(1);
+                    Thread.Sleep(15000);
+                    Console.WriteLine("S7X_RESULT|FAIL|no fail-fast: pump unhandled did not kill the process");
+                    Console.Out.Flush();
+                    Environment.Exit(3);
+                }
+
+                ChildFail("unknown child mode " + _mode);
+            }
+            catch (Exception error)
+            {
+                Console.WriteLine("CHILD_ABORT|" + error);
+                Console.Out.Flush();
+                Environment.Exit(2);
+            }
         }
 
         private static void Add(List<(string, string, string)> rows, ref int exit, string id, Func<string> test)
@@ -208,7 +364,8 @@ namespace Bug0906Red
             mainWindowType.GetField("_window", NPS).SetValue(null, fakeWindow);
             MainWindow.ProccesIsWorked = true;
 
-            // Stand replicates the three-column error grid shape; theming of the factory grid is out of the beep path.
+            // Stand replicates the three-column error grid: the original CreateErrorLogGreed and the
+            // shutdown banner both use 3 cells (Log.cs:1198-1213, banner Log.cs:1285-1292).
             System.Windows.Forms.DataGridView grid = new System.Windows.Forms.DataGridView();
             grid.AllowUserToAddRows = false;
             grid.Columns.Add(new System.Windows.Forms.DataGridViewTextBoxColumn());
@@ -218,14 +375,34 @@ namespace Bug0906Red
 
             ServerMaster.LogMessageEvent += (message, type) =>
             {
+                if (_logChannelFails)
+                {
+                    throw new InvalidOperationException("stand log channel failure (simulated subscriber death)");
+                }
+
                 lock (_seenLock)
                 {
                     _seenLogMessages.Add(message);
                 }
+
+                if (_cascadeRelay)
+                {
+                    // Replica of the ProcessMessage Error branch: file queue and ring stay offline in the stand.
+                    Interlocked.Increment(ref _relayCount);
+                    LogMessage relayed = new LogMessage
+                    {
+                        Message = message,
+                        Time = DateTime.Now,
+                        Type = type
+                    };
+                    SetErrorMessageMethod.Invoke(null, new object[] { relayed });
+                }
             };
 
             // MessageBox auto-show is F2 territory; kept off here so the beep path is isolated and no window can appear.
+            // _isLoad freezes PrimeSettings defaults: the settings file must not flip the gate mid-run.
             typeof(PrimeSettingsMaster).GetField("_errorLogMessageBoxIsActive", NPS).SetValue(null, false);
+            typeof(PrimeSettingsMaster).GetField("_isLoad", NPS).SetValue(null, true);
             Console.WriteLine("BOOTSTRAP|ok|thread=" + Thread.CurrentThread.ManagedThreadId +
                 " sta=" + Thread.CurrentThread.GetApartmentState());
         }
@@ -300,6 +477,11 @@ namespace Bug0906Red
                 case SeamMode.Sticky:
                     StickyHold.Wait(30000);
                     break;
+                case SeamMode.StickyForever:
+                    Thread.Sleep(Timeout.InfiniteTimeSpan);
+                    break;
+                case SeamMode.ThrowAlways:
+                    throw new InvalidOperationException(SeamFailMarker + "-always");
                 case SeamMode.ThrowOnceThenCount:
                     if (Interlocked.Exchange(ref _throwArmed, 0) == 1)
                     {
@@ -311,11 +493,14 @@ namespace Bug0906Red
             }
         }
 
-        private static void SetSeam(SeamMode mode, int sleepMs = 0)
+        private static void SetSeam(SeamMode mode, int sleepMs = 0, bool resetCounter = true)
         {
             _seamMode = mode;
             _seamSleepMs = sleepMs;
-            Volatile.Write(ref _seamCalls, 0);
+            if (resetCounter)
+            {
+                Volatile.Write(ref _seamCalls, 0);
+            }
         }
 
         private static int SeamCalls
@@ -595,8 +780,9 @@ namespace Bug0906Red
             }
             finally
             {
+                _callsAtRelease = SeamCalls;
                 StickyHold.Set();
-                SetSeam(SeamMode.Noop);
+                SetSeam(SeamMode.Noop, resetCounter: false);
             }
         }
 
@@ -717,6 +903,216 @@ namespace Bug0906Red
 
             SetSeam(SeamMode.Noop);
             return "seam throw: error logged, loop alive, next beep played";
+        }
+
+        // ---- G3/G1/G2 additions ----
+
+        private static string TestT6ExactlyOneAfterRelease()
+        {
+            int expected = _callsAtRelease + 1;
+            int waited = 0;
+            while (SeamCalls < expected && waited < 3000)
+            {
+                Thread.Sleep(50);
+                waited += 50;
+            }
+
+            if (SeamCalls != expected)
+            {
+                throw new TestFail($"after release seam calls={SeamCalls}, expected exactly {expected}", false);
+            }
+
+            Thread.Sleep(800);
+            if (SeamCalls != expected)
+            {
+                throw new TestFail($"seam calls grew past the single coalesced beep: {SeamCalls}", false);
+            }
+
+            return $"release of stuck seam produced exactly +1 beep (Set between Reset and drain), then silence";
+        }
+
+        private static string TestT7OffAfterOnSequence()
+        {
+            RequireMember("BeepAction");
+            PrimeSettingsMaster.ErrorLogBeepIsActive = true;
+            PrimeUi();
+            SetSeam(SeamMode.Noop);
+            FireErrors(1);
+            int waited = 0;
+            while (SeamCalls < 1 && waited < 2000)
+            {
+                Thread.Sleep(50);
+                waited += 50;
+            }
+
+            int onCalls = SeamCalls;
+            if (onCalls != 1)
+            {
+                throw new TestFail($"gate-on phase: seam calls={onCalls}, expected 1", false);
+            }
+
+            PrimeSettingsMaster.ErrorLogBeepIsActive = false;
+            FireErrors(20);
+            Thread.Sleep(400);
+            if (SeamCalls != onCalls)
+            {
+                throw new TestFail($"beep during gate off: +{SeamCalls - onCalls}", false);
+            }
+
+            int pendingWhileOff = ReadInt(RequireMember("_beepPending"));
+            if (pendingWhileOff != 0)
+            {
+                throw new TestFail($"_beepPending={pendingWhileOff} while gate off: Exchange ran despite gate (expected skip at gate read)", false);
+            }
+
+            PrimeSettingsMaster.ErrorLogBeepIsActive = true;
+            FireErrors(1);
+            waited = 0;
+            while (SeamCalls < onCalls + 1 && waited < 2000)
+            {
+                Thread.Sleep(50);
+                waited += 50;
+            }
+
+            if (SeamCalls != onCalls + 1)
+            {
+                throw new TestFail($"gate back on: seam calls={SeamCalls}, expected exactly {onCalls + 1}", false);
+            }
+
+            Thread.Sleep(500);
+            if (SeamCalls != onCalls + 1)
+            {
+                throw new TestFail($"extra beep after gate re-on: {SeamCalls}", false);
+            }
+
+            return "off-after-on: beep on, silence off with pending==0 (gate read before Exchange), post-on plays exactly once";
+        }
+
+        private static string TestStickyCasPin()
+        {
+            if (string.IsNullOrEmpty(_logCsPath) || !File.Exists(_logCsPath))
+            {
+                throw new TestFail("--log-cs path to Log.cs is required for the sticky-CAS pin", false);
+            }
+
+            string raw = File.ReadAllText(_logCsPath);
+            string[] lines = raw.Split('\n');
+            for (int i = 0; i < lines.Length; i++)
+            {
+                int comment = lines[i].IndexOf("//", StringComparison.Ordinal);
+                if (comment >= 0)
+                {
+                    lines[i] = lines[i].Substring(0, comment);
+                }
+            }
+
+            string text = string.Join("\n", lines);
+            MatchCollection cas = Regex.Matches(text, @"CompareExchange\(\s*ref\s+_pumpStarted\s*,\s*(\d+)\s*,\s*(\d+)\s*\)");
+            if (cas.Count < 1)
+            {
+                throw new TestFail("no CompareExchange(ref _pumpStarted, ...) found: sticky-CAS pin form broken", false);
+            }
+
+            foreach (Match match in cas)
+            {
+                string value = match.Groups[1].Value;
+                string comparand = match.Groups[2].Value;
+                if (value != "1" || comparand != "0")
+                {
+                    throw new TestFail(
+                        $"inverted CAS form found: value={value} comparand={comparand}; sticky protocol requires (1, 0) only",
+                        false);
+                }
+            }
+
+            MatchCollection resets = Regex.Matches(text, @"(?<!private static int )(_pumpStarted\s*=\s*0\s*;|Exchange\(\s*ref\s+_pumpStarted\s*,\s*0\b)");
+            if (resets.Count > 0)
+            {
+                throw new TestFail("found a write of 0 to _pumpStarted outside the declaration: sticky invariant broken", false);
+            }
+
+            return $"sticky CAS: {cas.Count} occurrence(s), const 1 only as value, no reset write";
+        }
+
+        private static System.Windows.Forms.DataGridView ErrorGrid()
+        {
+            return (System.Windows.Forms.DataGridView)typeof(Log).GetField("_gridErrorLog", NPS).GetValue(null);
+        }
+
+        private static string TestS6(string phase)
+        {
+            return RunChildProcess("child-s6 " + phase, 0, new[] { "PUMP_ALIVE", "EXIT_INTENT|0" },
+                phase + " phase: live pump must not block managed self-exit");
+        }
+
+        private static string TestS7Cascade()
+        {
+            string detail = RunChildProcess("child-s7", 0, new[] { "S7_RESULT|PASS" }, "cascade from pump catch");
+            string resultLine = detail.Split('\n').FirstOrDefault(l => l.StartsWith("S7_RESULT|")) ?? detail;
+            return resultLine.Trim();
+        }
+
+        private static string TestS7DoubleFailure()
+        {
+            // Double failure (throwing seam + failing log subscriber) is an unhandled pump-thread crash:
+            // fail-fast with a nonzero natural exit is the inherited contract, no survival form required.
+            string detail = RunChildProcess("child-s7x", -1, new[] { "S7X_SEAM|armed", "UNHANDLED" }, "double failure fail-fast");
+            return detail.Length > 160 ? detail.Substring(0, 160) : detail;
+        }
+
+        private static string RunChildProcess(string modeArgs, int expectedExitCode, string[] requiredMarkers, string what)
+        {
+            string exe = Environment.ProcessPath;
+            string args = modeArgs
+                + " --engine-bin \"" + _engineBin + "\""
+                + " --log-cs \"" + _logCsPath + "\""
+                + " --sha-pin \"" + _shaPinFile + "\"";
+            ProcessStartInfo start = new ProcessStartInfo(exe, args)
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false
+            };
+
+            System.Text.StringBuilder output = new System.Text.StringBuilder();
+            using (Process child = new Process())
+            {
+                child.StartInfo = start;
+                child.OutputDataReceived += (s, e) => { if (e.Data != null) output.AppendLine(e.Data); };
+                child.ErrorDataReceived += (s, e) => { if (e.Data != null) output.AppendLine("STDERR|" + e.Data); };
+                child.Start();
+                child.BeginOutputReadLine();
+                child.BeginErrorReadLine();
+
+                if (!child.WaitForExit(60000))
+                {
+                    child.Kill(true);
+                    child.WaitForExit(5000);
+                    throw new TestFail($"S-child for {what} did not exit by itself within 60 s; watchdog kill is not a completion", false);
+                }
+
+                int code = child.ExitCode;
+                string text = output.ToString();
+                foreach (string marker in requiredMarkers)
+                {
+                    if (!text.Contains(marker))
+                    {
+                        throw new TestFail($"S-child for {what} exited {code} without marker {marker}", false);
+                    }
+                }
+
+                if (expectedExitCode >= 0 && code != expectedExitCode)
+                {
+                    throw new TestFail($"S-child for {what} exited {code}, expected {expectedExitCode}", false);
+                }
+
+                if (expectedExitCode < 0 && code == 0)
+                {
+                    throw new TestFail($"S-child for {what} exited 0, expected nonzero fail-fast", false);
+                }
+
+                return what + ": self-exited code=" + code + " | " + text.Replace("\r\n", " | ");
+            }
         }
 
         // ---- modal window watchdog: closes native dialogs without a human ----
