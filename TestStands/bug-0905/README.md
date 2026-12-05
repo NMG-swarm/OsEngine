@@ -30,7 +30,9 @@ T5=A5, T6=A6, T7=A7 BUG-0418/0437 clamp+filter regression, T9=A9 percent signal 
 T10=A10 unsorted answer accepted (per OdB ruling T10 does NOT assert absence of the head "Candles
 partial" log; only the tail Warning must be absent), T14=A14 null-probe policy + v4 null cooldown (series
 of null probes: exactly one actual probe in the 10-min window, budget refunded, no tail-gap Warning;
-recovery by empty list after aging LastProbeNullAt loads, total probes = null once + recovery once).
+recovery by empty list after aging LastProbeNullAt loads, total probes = null once + recovery once),
+T15=A14 exception twin (C1): throwing tail probe repeats the null policy verbatim - same counters, budget 0,
+one System "probe failed (exception)" line on the actual call, recovery by empty list after aging loads.
 
 Log-contract substrings shared with the fix session: F4 Warning contains `incomplete` plus
 `<lastStart>.ToString()` and `<realEnd>.ToString()`; F5 give-up Warning contains `abandoned`; both
@@ -38,6 +40,8 @@ carry `LogMessageType.Warning`. Null tail-probe answer logs `probe failed` with 
 on the actual call only - no Warning, calendar cooldown not started, try refunded, and a further probe
 is suppressed while the v4 `DataPie.LastProbeNullAt` 10-minute null cooldown is hot, with no log on the
 cooldown skip (Prorab decision from review-20261205-005 R1 + TZ v4, mirrored from BUG-0921).
+
+A throwing tail probe repeats that policy verbatim and logs `probe failed (exception)` (C1, review-20261204-029 code review).
 
 ## Run
 

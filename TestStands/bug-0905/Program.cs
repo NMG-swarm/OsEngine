@@ -11,7 +11,8 @@
 // Mode "red": RED pins R1(A1 truncation+give-up), R2(A5 out-of-window), R3(A6 overwrite+anti-spam),
 // R4(A14 null-probe policy + v4 10-min null cooldown) must
 // fail on the RED base and guards G1(full answer) G2(empty answer) must pass there; exit 0 only on an
-// exact matrix match. Mode "green": T2 oracle A1-A7, A9, A10, A14 all pass; run only against the fix build.
+// exact matrix match. Mode "green": T2 oracle A1-A7, A9, A10, A14, A14-throw-twin all pass; run only against
+// the fix build.
 // A10 deliberately does not assert the absence of the head "Candles partial" log; only the absence of
 // the F4 tail Warning is required there. Mode "selftest": fixture-only checks, no engine verdict.
 // Local harness, never goes to PR.
@@ -230,6 +231,7 @@ namespace Bug0905OsDataTailGateUnits
             all.Add(TestA7ClampRegression("T7"));
             all.Add(TestA10Unsorted("T10"));
             all.Add(TestA14NullProbe("T14", true));
+            all.Add(TestA14ThrowProbe("T15"));
 
             TestResult t9 = TestA9PercentSignal(all);
             all.Add(t9);
@@ -619,6 +621,62 @@ namespace Bug0905OsDataTailGateUnits
                     tr.Check("still-no-tail-gap-warning", f.CountLog("incomplete", LogMessageType.Warning) == 0,
                         "warn=" + f.CountLog("incomplete", LogMessageType.Warning));
                 }
+            }
+            return tr;
+        }
+
+        // A14 exception twin (C1, mandatory review condition): a throwing tail probe is a transport failure too.
+        // Same oracle as T14: exactly one actual probe in the 10-min window (throwing probes and cooldown skips),
+        // refunded try budget, no tail-gap Warning, no give-up, one System "probe failed (exception)" line on the
+        // actual call only, and recovery by an explicit empty probe after aging LastProbeNullAt loads the answer.
+        private static TestResult TestA14ThrowProbe(string id)
+        {
+            TestResult tr = new TestResult(id, "A14 throw probe keeps budget, probes once per 10 min, recovery loads");
+
+            List<Candle> trunc = MakeCandles(WinStart, TruncCount);
+
+            using (Fixture f = new Fixture(id + "-g"))
+            {
+                f.Server.MainScript = delegate { return trunc; };
+                f.Server.ProbeScript = delegate { throw new InvalidOperationException("synthetic probe transport failure"); };
+
+                f.Cycle(false);
+                int probesAfterFirst = f.Server.ProbeCalls;
+
+                for (int cycle = 0; cycle < 2; cycle++)
+                {
+                    f.Cycle(false);
+                }
+
+                int probesAfterSeries = f.Server.ProbeCalls;
+
+                tr.Check("throw-probe-first-call", probesAfterFirst >= 1, "probe=" + probesAfterFirst);
+                tr.Check("throw-probe-cooldown-zero-delta", probesAfterSeries == probesAfterFirst,
+                    "first=" + probesAfterFirst + " after=" + probesAfterSeries);
+                tr.Check("throw-probe-once-per-window", probesAfterSeries == 1, "probe=" + probesAfterSeries);
+
+                tr.Check("throw-series-status-not-load", f.PieStatus() != DataPieStatus.Load, "status=" + f.PieStatus());
+                tr.Check("throw-series-no-temp", !f.TempFileExists(), "temp=" + f.TempFileExists());
+                tr.Check("throw-series-budget-zero", f.Tries() == 0, "tries=" + f.Tries());
+                tr.Check("no-tail-gap-warning", f.CountLog("incomplete", LogMessageType.Warning) == 0,
+                    "warn=" + f.CountLog("incomplete", LogMessageType.Warning));
+                tr.Check("no-giveup-warning", f.CountLog("abandoned", LogMessageType.Warning) == 0,
+                    "giveup=" + f.CountLog("abandoned", LogMessageType.Warning));
+                tr.Check("probe-exception-logged-once", f.CountLog("probe failed (exception)", LogMessageType.System) == 1,
+                    "sys=" + f.CountLog("probe failed (exception)", LogMessageType.System));
+
+                f.AgeNullCooldown();
+                f.Server.ProbeScript = delegate { return new List<Candle>(); };
+                f.Cycle(false);
+
+                tr.Check("recovery-load", f.PieStatus() == DataPieStatus.Load, "status=" + f.PieStatus());
+                tr.Check("recovery-temp-truncated", f.TempFileExists() && f.TempFileLines() == TruncCount,
+                    "lines=" + (f.TempFileExists() ? f.TempFileLines() : -1) + " want=" + TruncCount);
+                tr.Check("success-log-once", f.CountLog("Candles Load Successfully", null) == 1,
+                    "success=" + f.CountLog("Candles Load Successfully", null));
+                tr.Check("no-exception-logs", f.CountExceptionLogs() == 0, "errors=" + f.CountExceptionLogs());
+                tr.Check("main-one-per-cycle", f.Server.MainCalls == 4, "main=" + f.Server.MainCalls);
+                tr.Check("probe-throw-once-plus-recovery", f.Server.ProbeCalls == 2, "probe=" + f.Server.ProbeCalls);
             }
             return tr;
         }
