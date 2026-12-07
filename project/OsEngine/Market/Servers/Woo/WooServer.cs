@@ -303,14 +303,6 @@ namespace OsEngine.Market.Servers.Woo
                 _rateGatePositionMode.WaitToProceed();
                 long gateWaitMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - gateStart;
 
-                // the gate can hold the call for a minute; the pre-gate decision may be stale by now
-                if (_disposed || ServerStatus == ServerConnectStatus.Disconnect)
-                {
-                    // the gate token is spent by this return; the wait makes the lost window observable
-                    SendLogMessage($"WPM DROP t_send={tSend} gate_wait_ms={gateWaitMs} reason=post_gate_guard", LogMessageType.System);
-                    return;
-                }
-
                 string positionMode;
 
                 lock (_positionModeSendLocker)
