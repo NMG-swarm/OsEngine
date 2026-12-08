@@ -209,6 +209,104 @@ namespace OsEngine.Market.Servers.TInvest
 
         private DateTime _lastTimeEntryLogicConnectionCheckThread;
 
+        // Temporary diagnostic probes: counters and throttles only, no behaviour is read back from them.
+
+        private int _diagOrdersReconnectAttempts;
+
+        private int _diagOrdersDeathCount;
+
+        private int _diagMdOpen;
+
+        private int _diagMdLimit = -1;
+
+        private int _diagOrdersOpen;
+
+        private int _diagOrdersLimit = -1;
+
+        private int _diagWatchTicksTotal;
+
+        private int _diagWatchTicksStreamMode;
+
+        private int _diagSlotsCalls;
+
+        private int _diagSlotsLastResult = int.MinValue;
+
+        private DateTime _diagSlotsHeartbeatUtc;
+
+        private DateTime _diagWatchHeartbeatUtc;
+
+        private DateTime _diagOrdersCooldownSkipUtc;
+
+        private void SendDiag(string text)
+        {
+            SendLogMessage("[D1071] " + text, LogMessageType.System);
+        }
+
+        private string DiagOrdersLimits()
+        {
+            lock (_tariffSnapshotLock)
+            {
+                return "Orders Open/Limit=" + _diagOrdersOpen + "/" + _diagOrdersLimit
+                    + " Md Open/Limit=" + _diagMdOpen + "/" + _diagMdLimit;
+            }
+        }
+
+        private int DiagLastDataAge()
+        {
+            if (_lastMyOrderStateDataTime == DateTime.MinValue)
+            {
+                return -1;
+            }
+            return (int)(DateTime.UtcNow - _lastMyOrderStateDataTime).TotalSeconds;
+        }
+
+        private int DiagOrdersCheckpointAge()
+        {
+            if (_lastTryReconnectOrdersStream == DateTime.MinValue)
+            {
+                return -1;
+            }
+            return (int)(DateTime.Now - _lastTryReconnectOrdersStream).TotalSeconds;
+        }
+
+        private static string DiagTrim(string text)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                return "(none)";
+            }
+            if (text.Length <= 200)
+            {
+                return text;
+            }
+            return text.Substring(0, 200);
+        }
+
+        private void DiagSlots(int limitMd, int openMd, int localCount, int localFree, int serverFree, int result)
+        {
+            _diagSlotsCalls++;
+
+            // Transitions log immediately; steady state logs on a 60 s heartbeat
+            if (result != _diagSlotsLastResult)
+            {
+                _diagSlotsLastResult = result;
+                SendDiag("SLOTS limitMd=" + limitMd + " openMd=" + openMd
+                    + " local=" + localCount + " localFree=" + localFree
+                    + " serverFree=" + serverFree + " result=" + result
+                    + " calls=" + _diagSlotsCalls + " TRANSITION");
+                return;
+            }
+
+            if (DateTime.UtcNow - _diagSlotsHeartbeatUtc >= TimeSpan.FromSeconds(60))
+            {
+                _diagSlotsHeartbeatUtc = DateTime.UtcNow;
+                SendDiag("SLOTS limitMd=" + limitMd + " openMd=" + openMd
+                    + " local=" + localCount + " localFree=" + localFree
+                    + " serverFree=" + serverFree + " result=" + result
+                    + " calls=" + _diagSlotsCalls);
+            }
+        }
+
         private void ConnectionCheckThread()
         {
             while (true)
@@ -479,11 +577,36 @@ namespace OsEngine.Market.Servers.TInvest
                         // Already-polled подписки не промоутятся — новые пойдут в стримы
                         // BUG-0262: одиночный volatile-read гейта наличия
                         List<MarketDataStreamWrapper> mdStreamsGate = _marketDataStreams;
+
+                        _diagWatchTicksTotal++;
+                        if (_useStreamForMarketData == true)
+                        {
+                            _diagWatchTicksStreamMode++;
+                        }
+                        int diagPolledCount;
+                        lock (_pollLocker)
+                        {
+                            diagPolledCount = _pollSubscribedSecurities.Count;
+                        }
+                        if (DateTime.UtcNow - _diagWatchHeartbeatUtc >= TimeSpan.FromSeconds(60))
+                        {
+                            _diagWatchHeartbeatUtc = DateTime.UtcNow;
+                            SendDiag("WATCHDOG streamMode=" + (_useStreamForMarketData ? 1 : 0)
+                                + " Polled=" + diagPolledCount
+                                + " ticks total/stream=" + _diagWatchTicksTotal + "/" + _diagWatchTicksStreamMode
+                                + " promoted=0"
+                                + " budget=" + FormatMdBudget());
+                        }
+
                         if (_useStreamForMarketData == false
                             && mdStreamsGate != null
                             && GetFreeMdStreamSlots() > 0)
                         {
                             _useStreamForMarketData = true;
+                            SendDiag("UNLATCH Polled=" + diagPolledCount
+                                + " ticks total/stream=" + _diagWatchTicksTotal + "/" + _diagWatchTicksStreamMode
+                                + " promoted=0"
+                                + " budget=" + FormatMdBudget());
                             if (DateTime.UtcNow - _lastFix472NoticeUtc > TimeSpan.FromSeconds(60))
                             {
                                 _lastFix472NoticeUtc = DateTime.UtcNow;
@@ -2662,6 +2785,8 @@ namespace OsEngine.Market.Servers.TInvest
             int openAll = 0;
             int mdLimit = -1;
             int mdOpen = 0;
+            int osLimit = -1;
+            int osOpen = 0;
             int maxStreams = 0;
             for (int i = 0; i < response.StreamLimits.Count; i++)
             {
@@ -2684,6 +2809,11 @@ namespace OsEngine.Market.Servers.TInvest
                         mdLimit = sl.Limit;
                         mdOpen = sl.Open;
                     }
+                    else if (sl.Streams[j].Contains("OrderStreamService"))
+                    {
+                        osLimit = sl.Limit;
+                        osOpen = sl.Open;
+                    }
                 }
             }
 
@@ -2694,11 +2824,21 @@ namespace OsEngine.Market.Servers.TInvest
                 _tariffMdStreamOpen = mdOpen;
                 _tariffStreamLimitAll = limitAll;
                 _tariffStreamOpenAll = openAll;
+                _diagMdLimit = mdLimit;
+                _diagMdOpen = mdOpen;
+                _diagOrdersLimit = osLimit;
+                _diagOrdersOpen = osOpen;
                 if (maxStreams > 0)
                     _maxMarketDataStreams = maxStreams;
             }
 
             SendLogMessage($"User stream limits: {limits}", LogMessageType.User);
+
+            List<MarketDataStreamWrapper> diagStreams = _marketDataStreams;
+            SendDiag("TARIFF Md Open/Limit=" + mdOpen + "/" + mdLimit
+                + " Orders Open/Limit=" + osOpen + "/" + osLimit
+                + " ALL Open/Limit=" + openAll + "/" + limitAll
+                + " localStreams=" + (diagStreams == null ? 0 : diagStreams.Count));
         }
 
         /// <summary>
@@ -2712,9 +2852,13 @@ namespace OsEngine.Market.Servers.TInvest
         /// </summary>
         private int GetFreeMdStreamSlots()
         {
+            int diagAgeBefore = _tariffMdStreamTime == DateTime.MinValue
+                ? -1
+                : (int)(DateTime.UtcNow - _tariffMdStreamTime).TotalSeconds;
             if (DateTime.UtcNow - _tariffMdStreamTime > TimeSpan.FromMinutes(2))
             {
                 GetUserLimits();
+                SendDiag("SLOTS-REFRESH tariff_age_before_s=" + diagAgeBefore);
             }
 
             // BUG-0262: один снимок на пару read — не двойное чтение volatile-поля
@@ -2735,14 +2879,19 @@ namespace OsEngine.Market.Servers.TInvest
             // BUG-0678: MD-строки в тарифе нет -> limitMd = -1; прежнее условие limitAll <= 0
             // им поглощается и из формулы вышло (построчная модель)
             if (limitMd <= 0)
+            {
+                DiagSlots(limitMd, openMd, localCount, localFree, -1, localFree);
                 return localFree;
+            }
 
             // BUG-0678: -1 — запас на переподключение; +3 — slack-резерв: свои портфель/позиции/ордера
             // брокер считает по OTHER строкам StreamLimits и в MD-линию не входят, резерв чисто страховочный.
             // Open может быть накопительным (поле 26.11: ночные Open>Limit) — перелёт покрывает R5-детектор 80001.
             int serverFree = Math.Max(0, limitMd - 1 - Math.Max(openMd, localCount + 3));
 
-            return Math.Min(serverFree, localFree);
+            int diagResult = Math.Min(serverFree, localFree);
+            DiagSlots(limitMd, openMd, localCount, localFree, serverFree, diagResult);
+            return diagResult;
         }
 
         // BUG-0678: слагаемые бюджета для диагностики отказа в polling. Читает снимок под
@@ -3116,10 +3265,20 @@ namespace OsEngine.Market.Servers.TInvest
                     if (_lastTryReconnectOrdersStream != DateTime.MinValue
                         && _lastTryReconnectOrdersStream.AddSeconds(30) > DateTime.Now)
                     {
+                        if (DateTime.Now - _diagOrdersCooldownSkipUtc > TimeSpan.FromSeconds(60))
+                        {
+                            _diagOrdersCooldownSkipUtc = DateTime.Now;
+                            SendDiag("RECONNECT-SKIP cooldown attempts=" + _diagOrdersReconnectAttempts);
+                        }
                         return false;
                     }
 
                     _lastTryReconnectOrdersStream = DateTime.Now;
+                    _diagOrdersReconnectAttempts++;
+                    SendDiag("RECONNECT-START attempt=" + _diagOrdersReconnectAttempts
+                        + " " + DiagOrdersLimits()
+                        + " checkpoint_age_s=" + DiagOrdersCheckpointAge()
+                        + " lastdata_age_s=" + DiagLastDataAge());
 
                     if (_myOrderStateDataStream != null)
                     {
@@ -3144,10 +3303,15 @@ namespace OsEngine.Market.Servers.TInvest
                         Accounts = { accountsList },
                         PingDelayMillis = 5000
                     }, headers: _gRpcMetadata, cancellationToken: _cancellationTokenSource.Token);
+
+                    SendDiag("RECONNECT-CREATED attempt=" + _diagOrdersReconnectAttempts);
                 }
             }
-            catch
+            catch (Exception diagEx)
             {
+                // Creation may throw only on channel faults; first read failures land in the reader instead
+                SendDiag("RECONNECT-FAIL attempt=" + _diagOrdersReconnectAttempts
+                    + " type=" + diagEx.GetType().Name + " msg=" + DiagTrim(diagEx.Message));
                 return false;
             }
 
@@ -3217,6 +3381,12 @@ namespace OsEngine.Market.Servers.TInvest
             {
                 lock (_marketDataStreamLocker)
                 {
+                    SendDiag("STREAM-RECONNECT " + streamWrapper.Name
+                        + " subs=" + streamWrapper.Subscriptions.Count
+                        + " blocks=" + streamWrapper.StreamBlockCount
+                        + " blockedUntil=" + (streamWrapper.StreamBlockedUntilUtc == DateTime.MinValue
+                            ? "none" : streamWrapper.StreamBlockedUntilUtc.ToString("HH:mm:ss")));
+
                     CloseDataStreamClient(streamWrapper, _streamWaitTimeout);
 
                     streamWrapper.StreamClient = _marketDataStreamClient.MarketDataStream(headers: _gRpcMetadata,
@@ -3865,6 +4035,13 @@ namespace OsEngine.Market.Servers.TInvest
                              && s.IsConnected == true
                              && s.Name.EndsWith("Common"));
 
+                if (streamWrapperCommon != null)
+                {
+                    SendDiag("PAIR-REUSE kind=Common stream=" + streamWrapperCommon.Name
+                        + " subs=" + streamWrapperCommon.Subscriptions.Count
+                        + " streams=" + mdStreamsSnapshot.Count + " sec=" + security.Name);
+                }
+
                 if (streamWrapperCommon == null)
                 {
                     // FIX-0472 (1.2/1.3): бюджет с учётом токенного лимита брокера, не голый локальный кэп
@@ -3883,15 +4060,22 @@ namespace OsEngine.Market.Servers.TInvest
                             // откатываем необжитую обёртку: пустой стрим сервер всё равно завершит (ошибка 80004),
                             // а зомби в списке заставит watchdog воскрешать его бесконечно
                             MutateMarketDataStreams(streams => streams.Remove(streamWrapperCommon));
+                            SendDiag("NEW-PAIR-FAIL kind=Common stream=" + streamWrapperCommon.Name + " sec=" + security.Name);
                             SendLogMessage("Failed to create market data stream for " + security.Name, LogMessageType.System);
                             return;
                         }
 
+                        List<MarketDataStreamWrapper> diagAfterCommon = _marketDataStreams;
+                        SendDiag("NEW-PAIR kind=Common stream=" + streamWrapperCommon.Name
+                            + " streams=" + (diagAfterCommon == null ? 0 : diagAfterCommon.Count)
+                            + " sec=" + security.Name);
                         SendLogMessage("Created market data stream: " + streamWrapperCommon.Name, LogMessageType.System);
                     }
                     else
                     {
                         _useStreamForMarketData = false;
+                        SendDiag("POLL-ADD kind=Common sec=" + security.Name
+                            + " streams=" + mdStreamsSnapshot.Count);
                         SendLogMessage("Switching to polling mode for new market data subscriptions. Budget: " + FormatMdBudget(), LogMessageType.System);
                         TryAddToPollSubscribed(security);
                         return;
@@ -3906,6 +4090,13 @@ namespace OsEngine.Market.Servers.TInvest
                   mdStreamsSnapshot.FirstOrDefault(s => s.Subscriptions.Count < 99 // 99 topics per stream. 
                   && s.IsConnected == true
                   && s.Name.EndsWith("MarketDepth"));
+
+                if (streamWrapperMarketDepth != null)
+                {
+                    SendDiag("PAIR-REUSE kind=MarketDepth stream=" + streamWrapperMarketDepth.Name
+                        + " subs=" + streamWrapperMarketDepth.Subscriptions.Count
+                        + " streams=" + mdStreamsSnapshot.Count + " sec=" + security.Name);
+                }
 
                 if (streamWrapperMarketDepth == null)
                 {
@@ -3925,15 +4116,22 @@ namespace OsEngine.Market.Servers.TInvest
                             // откатываем необжитую обёртку: пустой стрим сервер всё равно завершит (ошибка 80004),
                             // а зомби в списке заставит watchdog воскрешать его бесконечно
                             MutateMarketDataStreams(streams => streams.Remove(streamWrapperMarketDepth));
+                            SendDiag("NEW-PAIR-FAIL kind=MarketDepth stream=" + streamWrapperMarketDepth.Name + " sec=" + security.Name);
                             SendLogMessage("Failed to create market data stream for " + security.Name, LogMessageType.System);
                             return;
                         }
 
+                        List<MarketDataStreamWrapper> diagAfterDepth = _marketDataStreams;
+                        SendDiag("NEW-PAIR kind=MarketDepth stream=" + streamWrapperMarketDepth.Name
+                            + " streams=" + (diagAfterDepth == null ? 0 : diagAfterDepth.Count)
+                            + " sec=" + security.Name);
                         SendLogMessage("Created market data stream: " + streamWrapperMarketDepth.Name, LogMessageType.System);
                     }
                     else
                     {
                         _useStreamForMarketData = false;
+                        SendDiag("POLL-ADD kind=MarketDepth sec=" + security.Name
+                            + " streams=" + mdStreamsSnapshot.Count);
                         SendLogMessage("Switching to polling mode for new market data subscriptions. Budget: " + FormatMdBudget(), LogMessageType.System);
                         TryAddToPollSubscribed(security);
                         return;
@@ -4457,6 +4655,12 @@ namespace OsEngine.Market.Servers.TInvest
                     streamWrapper.StreamBlockedUntilUtc = DateTime.UtcNow.AddSeconds(120);
                     streamWrapper.StreamBlockCount++;
                     streamWrapper.LastReconnectError = rpcExMd;
+                    List<MarketDataStreamWrapper> diagR5Streams = _marketDataStreams;
+                    SendDiag("R5-80001 stream=" + streamWrapper.Name
+                        + " subs=" + streamWrapper.Subscriptions.Count
+                        + " blocks=" + streamWrapper.StreamBlockCount
+                        + " streams=" + (diagR5Streams == null ? 0 : diagR5Streams.Count)
+                        + " " + DiagOrdersLimits());
                     SendLogMessage($"FIX-0472: broker refused stream {streamWrapper.Name} (ResourceExhausted, subs="
                         + streamWrapper.Subscriptions.Count + "). Stream blocked for 120s, respawn suppressed. Detail: "
                         + rpcExMd.Status.Detail, LogMessageType.Error);
@@ -5896,6 +6100,19 @@ namespace OsEngine.Market.Servers.TInvest
                 }
                 catch (Exception exception)
                 {
+                    if (_isDisposedNow != true)
+                    {
+                        _diagOrdersDeathCount++;
+                        SendDiag("DEATH#" + _diagOrdersDeathCount
+                            + " kind=" + (_isReconnectByOrdersData == true ? "planned-reconnect-race" : "reader")
+                            + " type=" + exception.GetType().Name
+                            + " status=" + ServerStatus
+                            + " " + DiagOrdersLimits()
+                            + " checkpoint_age_s=" + DiagOrdersCheckpointAge()
+                            + " lastdata_age_s=" + DiagLastDataAge()
+                            + " msg=" + DiagTrim(exception.Message));
+                    }
+
                     if (_isDisposedNow == true)
                     {
                         continue;
