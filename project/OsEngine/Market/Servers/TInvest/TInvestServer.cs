@@ -2987,7 +2987,12 @@ namespace OsEngine.Market.Servers.TInvest
         {
             // FIX-0472 (Часть 4): реконнект сбрасывает латч polling — при подтверждённом
             // бюджете новые подписки снова пойдут в стримы (предикат ватчдога ниже)
-            _useStreamForMarketData = true;
+            _useStreamForMarketData = !_diag254ForcePoll;
+            if (_diag254ForcePoll)
+            {
+                // env hook keeps stream mode off so subscriptions reach the poll list
+                SendLogMessage("NMG_DIAG254_FORCE_POLL=1: market data stays on polling", LogMessageType.System);
+            }
 
             RepeatedField<string> accountsList = new RepeatedField<string>();
             for (int i = 0; i < _myPortfolios.Count; i++)
