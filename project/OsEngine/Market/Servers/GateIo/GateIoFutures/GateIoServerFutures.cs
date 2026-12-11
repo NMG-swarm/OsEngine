@@ -993,6 +993,56 @@ namespace OsEngine.Market.Servers.GateIo.GateIoFutures
 
         private WebSocket _webSocketPrivate;
 
+        #region DIAG-1138 diag-only force flags and markers. Never merge.
+
+        private const string Diag1138Marker = "[DIAG-1138] ";
+
+        private string _diag1138Role = "";
+
+        private bool _diag1138Threw = false;
+
+        private int _diag1138CloseCount = 0;
+
+        // Flag file lives in the Engine folder of the snapshot. Deleting it turns every force off.
+        private static string Diag1138FlagPath()
+        {
+            return System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Engine", "DiagBug1138.txt");
+        }
+
+        private string[] Diag1138FlagLines()
+        {
+            try
+            {
+                string path = Diag1138FlagPath();
+                if (System.IO.File.Exists(path))
+                {
+                    return System.IO.File.ReadAllLines(path);
+                }
+            }
+            catch (Exception error)
+            {
+                SendLogMessage(Diag1138Marker + "flag read failed: " + error.Message, LogMessageType.Error);
+            }
+
+            return new string[0];
+        }
+
+        private bool Diag1138Flag(string name)
+        {
+            foreach (string line in Diag1138FlagLines())
+            {
+                string trimmed = line.Trim();
+                if (trimmed.StartsWith(name + "=Y", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        #endregion
+
         private void CreatePublicWebSocketConnect()
         {
             try
@@ -1002,7 +1052,12 @@ namespace OsEngine.Market.Servers.GateIo.GateIoFutures
                     _fIFOListWebSocketPublicMessage = new ConcurrentQueue<string>();
                 }
 
+                _diag1138Role = "connect";
+                SendLogMessage(Diag1138Marker + "CONNECT PHASE begin, count=" + _webSocketPublic.Count, LogMessageType.System);
                 _webSocketPublic.Add(CreateNewPublicSocket());
+                SendLogMessage(Diag1138Marker + "ORACLE CONNECT: count=" + _webSocketPublic.Count
+                    + ", last null=" + (_webSocketPublic[_webSocketPublic.Count - 1] == null)
+                    + ", Add has no null gate in this build", LogMessageType.System);
             }
             catch (Exception ex)
             {
@@ -1012,6 +1067,16 @@ namespace OsEngine.Market.Servers.GateIo.GateIoFutures
 
         private WebSocket CreateNewPublicSocket()
         {
+            string diagRole = _diag1138Role;
+            _diag1138Role = "";
+
+            if ((diagRole == "connect" && Diag1138Flag("force_null_connect"))
+                || (diagRole == "rotate" && Diag1138Flag("force_null_rotate")))
+            {
+                SendLogMessage(Diag1138Marker + "FACTORY NULL role=" + diagRole + " forced by DiagBug1138.txt", LogMessageType.System);
+                return null;
+            }
+
             try
             {
                 WebSocket webSocketPublicNew = new WebSocket(WEB_SOCKET_URL + _wallet);
@@ -1028,10 +1093,12 @@ namespace OsEngine.Market.Servers.GateIo.GateIoFutures
                 webSocketPublicNew.OnClose += WebSocketPublicNew_OnClose;
                 webSocketPublicNew.ConnectAsync();
 
+                SendLogMessage(Diag1138Marker + "CREATED role=" + diagRole + ", ConnectAsync started", LogMessageType.System);
                 return webSocketPublicNew;
             }
             catch (Exception exception)
             {
+                SendLogMessage(Diag1138Marker + "FACTORY NULL role=" + diagRole + " exception " + exception.GetType().Name + ": " + exception.Message, LogMessageType.Error);
                 SendLogMessage(exception.ToString(), LogMessageType.Error);
                 return null;
             }
@@ -1072,28 +1139,76 @@ namespace OsEngine.Market.Servers.GateIo.GateIoFutures
             {
                 try
                 {
-                    for (int i = 0; i < _webSocketPublic.Count; i++)
+                    if (Diag1138Flag("seed_null_teardown") && _webSocketPublic.Count > 0)
                     {
-                        WebSocket webSocketPublic = _webSocketPublic[i];
-
-                        webSocketPublic.OnOpen -= WebSocketPublicNew_OnOpen;
-                        webSocketPublic.OnMessage -= WebSocketPublicNew_OnMessage;
-                        webSocketPublic.OnError -= WebSocketPublicNew_OnError;
-                        webSocketPublic.OnClose -= WebSocketPublicNew_OnClose;
-
-                        if (webSocketPublic.ReadyState == WebSocketState.Open)
-                        {
-                            webSocketPublic.CloseAsync();
-                        }
-
-                        webSocketPublic = null;
+                        int diagSeedIdx = _webSocketPublic.Count > 1 ? 1 : 0;
+                        _webSocketPublic[diagSeedIdx] = null;
+                        SendLogMessage(Diag1138Marker + "SEED NULL at index " + diagSeedIdx + " forced by DiagBug1138.txt", LogMessageType.System);
                     }
+
+                    StringBuilder diagNullIdx = new StringBuilder();
+
+                    for (int d = 0; d < _webSocketPublic.Count; d++)
+                    {
+                        if (_webSocketPublic[d] == null)
+                        {
+                            diagNullIdx.Append(d).Append(' ');
+                        }
+                    }
+
+                    SendLogMessage(Diag1138Marker + "TEARDOWN ENTER count=" + _webSocketPublic.Count + " nullIdx=[" + diagNullIdx.ToString().Trim() + "]", LogMessageType.System);
+                    _diag1138Threw = false;
+                    _diag1138CloseCount = 0;
+
+                    try
+                    {
+                        for (int i = 0; i < _webSocketPublic.Count; i++)
+                        {
+                            WebSocket webSocketPublic = _webSocketPublic[i];
+
+                            SendLogMessage(Diag1138Marker + "TEARDOWN ENTER i=" + i + " null=" + (webSocketPublic == null), LogMessageType.System);
+
+                            if (webSocketPublic == null)
+                            {
+                                SendLogMessage(Diag1138Marker + "NULL-HIT i=" + i + ": dereference below throws NRE, loop aborts in this build", LogMessageType.System);
+                            }
+
+                            webSocketPublic.OnOpen -= WebSocketPublicNew_OnOpen;
+                            webSocketPublic.OnMessage -= WebSocketPublicNew_OnMessage;
+                            webSocketPublic.OnError -= WebSocketPublicNew_OnError;
+                            webSocketPublic.OnClose -= WebSocketPublicNew_OnClose;
+
+                            if (webSocketPublic.ReadyState == WebSocketState.Open)
+                            {
+                                webSocketPublic.CloseAsync();
+                            }
+
+                            _diag1138CloseCount++;
+                            SendLogMessage(Diag1138Marker + "CLOSE i=" + i + " processed", LogMessageType.System);
+
+                            webSocketPublic = null;
+                        }
+                    }
+                    catch (Exception diagError)
+                    {
+                        _diag1138Threw = true;
+                        SendLogMessage(Diag1138Marker + "TEARDOWN threw: " + diagError.GetType().Name + ": " + diagError.Message + "; rethrown to original bare catch", LogMessageType.Error);
+                        throw;
+                    }
+
+                    SendLogMessage(Diag1138Marker + "TEARDOWN loop completed without throw", LogMessageType.System);
                 }
                 catch
                 {
                     // ignore
                 }
 
+                SendLogMessage(Diag1138Marker + "ORACLE TEARDOWN: processed=" + _diag1138CloseCount
+                    + ", threw=" + _diag1138Threw
+                    + ", verdict=" + (_diag1138Threw
+                        ? "LOOP ABORTED, sockets after the abort index stay unsubscribed and unclosed"
+                        : "ALL LISTED SOCKETS PROCESSED")
+                    + ", list cleared next", LogMessageType.System);
                 _webSocketPublic.Clear();
             }
 
@@ -1471,14 +1586,25 @@ namespace OsEngine.Market.Servers.GateIo.GateIoFutures
 
                 WebSocket webSocketPublic = _webSocketPublic[_webSocketPublic.Count - 1];
 
+                SendLogMessage(Diag1138Marker + "ROTATE begin: last socket null=" + (webSocketPublic == null)
+                    + (webSocketPublic == null ? "" : ", ReadyState=" + webSocketPublic.ReadyState)
+                    + ", subscribed=" + _subscribedSecurities.Count, LogMessageType.System);
+
                 if (webSocketPublic.ReadyState == WebSocketState.Open
                     && _subscribedSecurities.Count != 0
                     && _subscribedSecurities.Count % 20 == 0)
                 {
                     // creating a new socket
+                    _diag1138Role = "rotate";
                     WebSocket newSocket = CreateNewPublicSocket();
 
+                    SendLogMessage(Diag1138Marker + "ROTATE newSocket "
+                        + (newSocket == null ? "IS NULL, the while below derefs it and throws NRE in this build" : "not null, ReadyState=" + newSocket.ReadyState),
+                        LogMessageType.System);
+
                     DateTime timeEnd = DateTime.Now.AddSeconds(10);
+
+                    SendLogMessage(Diag1138Marker + "ROTATE WAIT enter", LogMessageType.System);
 
                     while (newSocket.ReadyState != WebSocketState.Open)
                     {
@@ -1490,10 +1616,18 @@ namespace OsEngine.Market.Servers.GateIo.GateIoFutures
                         }
                     }
 
+                    bool diagTimedOut = timeEnd < DateTime.Now;
+                    SendLogMessage(Diag1138Marker + "ROTATE WAIT exit, ReadyState=" + newSocket.ReadyState + ", timeout10s=" + diagTimedOut, LogMessageType.System);
+
                     if (newSocket.ReadyState == WebSocketState.Open)
                     {
                         _webSocketPublic.Add(newSocket);
                         webSocketPublic = newSocket;
+                        SendLogMessage(Diag1138Marker + "ROTATE COMMIT, count=" + _webSocketPublic.Count, LogMessageType.System);
+                    }
+                    else
+                    {
+                        SendLogMessage(Diag1138Marker + "ROTATE ABORT timeout: socket dropped without CloseAsync, abandoned socket may still open later", LogMessageType.System);
                     }
                 }
 
@@ -1525,6 +1659,7 @@ namespace OsEngine.Market.Servers.GateIo.GateIoFutures
             }
             catch (Exception exception)
             {
+                SendLogMessage(Diag1138Marker + "ORACLE SUBSCRIBE error path: security kept in subscribed list without a send, " + exception.GetType().Name, LogMessageType.Error);
                 SendLogMessage(exception.ToString(), LogMessageType.Error);
             }
         }
