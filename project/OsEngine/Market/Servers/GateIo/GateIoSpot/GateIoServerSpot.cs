@@ -146,6 +146,7 @@ namespace OsEngine.Market.Servers.GateIo.GateIoSpot
 
                 if (responseMessage.StatusCode == HttpStatusCode.OK)
                 {
+                    SendLogMessage(Diag1139Marker + "Connect begin. Flag file " + (System.IO.File.Exists(Diag1139FlagPath()) ? "present" : "absent"), LogMessageType.System);
                     CreatePublicWebSocketConnect();
                     CreatePrivateWebSocketConnect();
                 }
@@ -899,6 +900,79 @@ namespace OsEngine.Market.Servers.GateIo.GateIoSpot
 
         private string WEB_SOCKET_URL = "wss://api.gateio.ws/ws/v4/";
 
+        #region DIAG-1139 diag-only force flags and markers. Never merge.
+
+        private const string Diag1139Marker = "[DIAG-1139] ";
+
+        private static readonly object _diag1139CounterLocker = new object();
+
+        private static int _diag1139FactoryCalls = 0;
+
+        // Flag file lives in the Engine folder of the snapshot. Deleting it turns every force off.
+        private string Diag1139FlagPath()
+        {
+            return System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Engine", "DiagBug1139.txt");
+        }
+
+        private string[] Diag1139FlagLines()
+        {
+            try
+            {
+                string path = Diag1139FlagPath();
+                if (System.IO.File.Exists(path))
+                {
+                    return System.IO.File.ReadAllLines(path);
+                }
+            }
+            catch (Exception error)
+            {
+                SendLogMessage(Diag1139Marker + "flag read failed: " + error.Message, LogMessageType.Error);
+            }
+            return new string[0];
+        }
+
+        // force_null_socket=<N>: factory call number N returns null. 0 = off.
+        private int Diag1139ForceNullCall()
+        {
+            foreach (string line in Diag1139FlagLines())
+            {
+                string trimmed = line.Trim();
+                if (trimmed.StartsWith("force_null_socket="))
+                {
+                    int number;
+                    if (int.TryParse(trimmed.Substring("force_null_socket=".Length), out number))
+                    {
+                        return number;
+                    }
+                }
+            }
+            return 0;
+        }
+
+        // force_dead_url=on: every newly created public socket dials a closed localhost port instead of the exchange.
+        private bool Diag1139ForceDeadUrl()
+        {
+            foreach (string line in Diag1139FlagLines())
+            {
+                if (line.Trim().StartsWith("force_dead_url=on"))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private int Diag1139NextCallNumber()
+        {
+            lock (_diag1139CounterLocker)
+            {
+                _diag1139FactoryCalls++;
+                return _diag1139FactoryCalls;
+            }
+        }
+
+        #endregion
+
         private void CreatePublicWebSocketConnect()
         {
             try
@@ -908,7 +982,11 @@ namespace OsEngine.Market.Servers.GateIo.GateIoSpot
                     _fIFOListWebSocketPublicMessage = new ConcurrentQueue<string>();
                 }
 
-                _webSocketPublic.Add(CreateNewPublicSocket());
+                int diagCountBefore = _webSocketPublic.Count;
+                WebSocket diagNewSocket = CreateNewPublicSocket();
+                SendLogMessage(Diag1139Marker + "CreatePublicWebSocketConnect: Count=" + diagCountBefore + ", newSocket null=" + (diagNewSocket == null) + ", Add runs regardless of null", LogMessageType.System);
+                _webSocketPublic.Add(diagNewSocket);
+                SendLogMessage(Diag1139Marker + "CreatePublicWebSocketConnect: Count after Add=" + _webSocketPublic.Count, LogMessageType.System);
             }
             catch (Exception ex)
             {
@@ -918,9 +996,24 @@ namespace OsEngine.Market.Servers.GateIo.GateIoSpot
 
         private WebSocket CreateNewPublicSocket()
         {
+            int diagCall = Diag1139NextCallNumber();
+
+            if (diagCall == Diag1139ForceNullCall())
+            {
+                SendLogMessage(Diag1139Marker + "FORCED NULL: factory call #" + diagCall + " returns null", LogMessageType.System);
+                return null;
+            }
+
             try
             {
-                WebSocket webSocketPublicNew = new WebSocket(WEB_SOCKET_URL);
+                string diagUrl = WEB_SOCKET_URL;
+                if (Diag1139ForceDeadUrl())
+                {
+                    diagUrl = "ws://127.0.0.1:9/";
+                    SendLogMessage(Diag1139Marker + "FORCE DEAD URL: factory call #" + diagCall + " dials closed localhost port instead of exchange", LogMessageType.System);
+                }
+
+                WebSocket webSocketPublicNew = new WebSocket(diagUrl);
 
                 if (_myProxy != null)
                 {
@@ -934,10 +1027,12 @@ namespace OsEngine.Market.Servers.GateIo.GateIoSpot
                 webSocketPublicNew.OnClose += WebSocketPublicNew_OnClose;
                 webSocketPublicNew.ConnectAsync();
 
+                SendLogMessage(Diag1139Marker + "factory call #" + diagCall + " created socket, ConnectAsync started", LogMessageType.System);
                 return webSocketPublicNew;
             }
             catch (Exception exception)
             {
+                SendLogMessage(Diag1139Marker + "factory exception on call #" + diagCall + ": " + exception.ToString(), LogMessageType.Error);
                 SendLogMessage(exception.ToString(), LogMessageType.Error);
                 return null;
             }
@@ -982,6 +1077,12 @@ namespace OsEngine.Market.Servers.GateIo.GateIoSpot
                     {
                         WebSocket webSocketPublic = _webSocketPublic[i];
 
+                        SendLogMessage(Diag1139Marker + "TEARDOWN index=" + i + " null=" + (webSocketPublic == null)
+                            + (webSocketPublic == null
+                                ? ". TEARDOWN abort: deref below throws, tail [" + i + ".." + (_webSocketPublic.Count - 1) + "] stays unsubscribed and unclosed"
+                                : ". ReadyState=" + webSocketPublic.ReadyState),
+                            LogMessageType.System);
+
                         webSocketPublic.OnOpen -= WebSocketPublicNew_OnOpen;
                         webSocketPublic.OnMessage -= WebSocketPublicNew_OnMessage;
                         webSocketPublic.OnError -= WebSocketPublicNew_OnError;
@@ -995,11 +1096,13 @@ namespace OsEngine.Market.Servers.GateIo.GateIoSpot
                         webSocketPublic = null;
                     }
                 }
-                catch
+                catch (Exception diagError)
                 {
+                    SendLogMessage(Diag1139Marker + "TEARDOWN abort: loop terminated by exception, remaining public sockets not closed. " + diagError.Message, LogMessageType.Error);
                     // ignore
                 }
 
+                SendLogMessage(Diag1139Marker + "TEARDOWN array cleared, public socket list reset", LogMessageType.System);
                 _webSocketPublic.Clear();
             }
 
@@ -1372,12 +1475,18 @@ namespace OsEngine.Market.Servers.GateIo.GateIoSpot
 
                 WebSocket webSocketPublic = _webSocketPublic[_webSocketPublic.Count - 1];
 
+                SendLogMessage(Diag1139Marker + "ROTATE begin: last socket null=" + (webSocketPublic == null)
+                    + (webSocketPublic == null ? "" : ", ReadyState=" + webSocketPublic.ReadyState)
+                    + ", subscribed=" + _subscribedSecurities.Count, LogMessageType.System);
+
                 if (webSocketPublic.ReadyState == WebSocketState.Open
                     && _subscribedSecurities.Count != 0
                     && _subscribedSecurities.Count % 20 == 0)
                 {
                     // creating a new socket
                     WebSocket newSocket = CreateNewPublicSocket();
+
+                    SendLogMessage(Diag1139Marker + "ROTATE newSocket null=" + (newSocket == null) + ". While below throws NRE when null", LogMessageType.System);
 
                     DateTime timeEnd = DateTime.Now.AddSeconds(10);
 
@@ -1391,6 +1500,13 @@ namespace OsEngine.Market.Servers.GateIo.GateIoSpot
                         }
                     }
 
+                    if (newSocket != null)
+                    {
+                        bool diagTimedOut = timeEnd < DateTime.Now;
+                        SendLogMessage(Diag1139Marker + "ROTATE result: ReadyState=" + newSocket.ReadyState + ", timeout10s=" + diagTimedOut
+                            + ", CloseAsync on rejected socket: NOT CALLED (pre-fix)", LogMessageType.System);
+                    }
+
                     if (newSocket.ReadyState == WebSocketState.Open)
                     {
                         _webSocketPublic.Add(newSocket);
@@ -1400,6 +1516,7 @@ namespace OsEngine.Market.Servers.GateIo.GateIoSpot
 
                 if (webSocketPublic != null)
                 {
+                    SendLogMessage(Diag1139Marker + "SUBSCRIBE target ReadyState=" + webSocketPublic.ReadyState, LogMessageType.System);
                     SubscribeMarketDepth(security.Name, webSocketPublic);
                     SubscribeTrades(security.Name, webSocketPublic);
 
@@ -1423,6 +1540,7 @@ namespace OsEngine.Market.Servers.GateIo.GateIoSpot
             }
             catch (Exception exception)
             {
+                SendLogMessage(Diag1139Marker + "Subscribe NRE stack: " + exception.ToString(), LogMessageType.Error);
                 SendLogMessage($"{exception.Message} {exception.StackTrace}", LogMessageType.Error);
             }
         }
