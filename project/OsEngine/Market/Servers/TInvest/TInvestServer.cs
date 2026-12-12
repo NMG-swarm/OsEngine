@@ -475,6 +475,7 @@ namespace OsEngine.Market.Servers.TInvest
                         // BUG-0262: одиночный volatile-read гейта наличия
                         List<MarketDataStreamWrapper> mdStreamsGate = _marketDataStreams;
                         if (_useStreamForMarketData == false
+                            && !_diag254ForcePoll
                             && mdStreamsGate != null
                             && GetFreeMdStreamSlots() > 0)
                         {
