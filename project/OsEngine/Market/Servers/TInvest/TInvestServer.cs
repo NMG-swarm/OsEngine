@@ -175,8 +175,12 @@ namespace OsEngine.Market.Servers.TInvest
 
                 lock (_stopOrdersLocker)
                 {
+                    DiagLog("(f) Connect cleanup", "active stop orders dropped: " + _activeStopOrders.Count);
                     _activeStopOrders.Clear();
                 }
+
+                MyOrderEvent -= DiagBoundaryOrder;
+                MyOrderEvent += DiagBoundaryOrder;
 
                 _newsIsSubscribed = false;
                 _lastNewsId = 0;
@@ -361,6 +365,7 @@ namespace OsEngine.Market.Servers.TInvest
                                 _lastMyOrderStateDataTime = DateTime.UtcNow;
                                 SendLogMessage(OsLocalization.Market.Label295 + "\nOrders data. ConnectionCheckThread()", LogMessageType.System);
 
+                                DiagLog("(d) ForceCheck invoke", "site=ConnectionCheckThread");
                                 ForceCheckOrdersAfterReconnectEvent?.Invoke();
                                 Thread.Sleep(2000);
                                 _isReconnectByOrdersData = false;
@@ -5840,6 +5845,8 @@ namespace OsEngine.Market.Servers.TInvest
                         continue;
                     }
 
+                    DiagLog("(a) frame", orderStateResponse.ToString());
+
                     if (orderStateResponse.OrderState != null)
                     {
                         NoteOrderFound(orderStateResponse.OrderState.OrderId); // событие по номеру из стрима: заявка жива на бирже, сброс счётчика
@@ -6060,6 +6067,7 @@ namespace OsEngine.Market.Servers.TInvest
                             _ordersReconnectFails = 0;
                             SendLogMessage(OsLocalization.Market.Label295 + "\nOrders", LogMessageType.System);
 
+                            DiagLog("(d) ForceCheck invoke", "site=OrderStateMessageReader");
                             ForceCheckOrdersAfterReconnectEvent?.Invoke();
 
                             Thread.Sleep(1000);
@@ -6177,10 +6185,40 @@ namespace OsEngine.Market.Servers.TInvest
             SendLogMessage(OsLocalization.Market.Label296, LogMessageType.Error);
         }
 
+        // Diagnostics for the bug-0821 diag branch only; removed before PR.
+        private void DiagLog(string point, string payload)
+        {
+            SendLogMessage("DIAG|b0821 " + point + " " + payload.Replace("\r", " ").Replace("\n", " "), LogMessageType.System);
+        }
+
+        private string DiagOrderLine(Order order)
+        {
+            return "NumUser=" + order.NumberUser
+                + " NumMarket=" + order.NumberMarket
+                + " State=" + order.State
+                + " Type=" + order.TypeOrder
+                + " Side=" + order.Side
+                + " Vol=" + order.Volume
+                + " Exec=" + order.VolumeExecute
+                + " Price=" + order.Price
+                + " Stop=" + order.StopPrice
+                + " Parent=" + order.ParentOrderNumberMarket
+                + " Child=" + order.ChildOrderNumberMarket
+                + " Sec=" + order.SecurityNameCode
+                + " TimeCancel=" + order.TimeCancel;
+        }
+
+        private void DiagBoundaryOrder(Order order)
+        {
+            DiagLog("(e) MyOrderEvent out", DiagOrderLine(order));
+        }
+
         private void ProcessStopOrderStateFromStream(OrderStateStreamResponse.Types.StopOrderState state)
         {
             try
             {
+                DiagLog("(b) StopOrderState in", state.ToString());
+
                 Security security = GetSecurityByIdFast(state.InstrumentUid);
 
                 if (security == null)
@@ -6269,6 +6307,8 @@ namespace OsEngine.Market.Servers.TInvest
                     }
                 }
 
+                DiagLog("(b) verdict", DiagOrderLine(order) + " isOur=" + isOurOrder + " rawStatus=" + state.Status);
+
                 if (isOurOrder == false)
                 {
                     // стоп-ордер не наш, игнорируем
@@ -6292,6 +6332,13 @@ namespace OsEngine.Market.Servers.TInvest
 
                 if (state.Status == StopOrderStatusOption.StopOrderStatusExecuted)
                 {
+                    bool diagMappingAlive;
+                    lock (_orderNumbersLocker)
+                    {
+                        diagMappingAlive = _stopOrderNumbers.ContainsKey(state.StopOrderId);
+                    }
+                    DiagLog("(g) Executed enqueue", "stopOrderId=" + state.StopOrderId + " mappingAlive=" + diagMappingAlive + " queueLen=" + _stopOrderExecutions.Count);
+
                     // исполнение стопа требует REST-дозапросов (ExchangeOrderId, ActivationDateTime, сделки) -
                     // уводим в отдельный поток, чтобы не блокировать чтение стрима ордеров
                     _stopOrderExecutions.Enqueue(new StopOrderExecution(order, state.AccountId, state.StopOrderId));
@@ -6352,6 +6399,8 @@ namespace OsEngine.Market.Servers.TInvest
                     }
 
                     LogOrderInFullLog(order, "OrderStateMessageReader");
+
+                    DiagLog("(F-1 reader) Cancel emit", DiagOrderLine(order) + " fromServer=" + (stopFromServer != null));
 
                     MyOrderEvent?.Invoke(order);
                 }
@@ -6472,6 +6521,8 @@ namespace OsEngine.Market.Servers.TInvest
         {   // дочерняя биржевая заявка активированного стоп-ордера
             try
             {
+                DiagLog("(c) child OrderState in", "tradeOrderId=" + state.TradeOrderId + " orderId=" + state.OrderId + " status=" + state.ExecutionReportStatus + " type=" + state.OrderType);
+
                 if (state.ExecutionReportStatus == OrderExecutionReportStatus.ExecutionReportStatusNew)
                 {
                     if (state.OrderId != null
@@ -7338,6 +7389,8 @@ namespace OsEngine.Market.Servers.TInvest
         {
             try
             {
+                DiagLog("(f) CancelOrder in", DiagOrderLine(order));
+
                 if (string.IsNullOrEmpty(order.NumberMarket))
                 {
                     // без биржевого номера отзывать нечего - брокеру не зовём
@@ -7525,6 +7578,8 @@ namespace OsEngine.Market.Servers.TInvest
 
         public void GetAllActivOrders()
         {
+            DiagLog("(f) GetAllActivOrders replay", "in");
+
             List<Order> orders = GetAllOrdersFromExchange(true);
 
             for (int i = 0; orders != null && i < orders.Count; i++)
@@ -7550,6 +7605,8 @@ namespace OsEngine.Market.Servers.TInvest
 
             // K1: чужие стопы не реплеятся в MyOrderEvent (фильтр в GetAllActiveStopOrders)
             List<Order> stopOrders = GetAllActiveStopOrders();
+
+            DiagLog("(f) GetAllActivOrders replay", "regular=" + (orders == null ? -1 : orders.Count) + " stops=" + (stopOrders == null ? -1 : stopOrders.Count));
 
             for (int i = 0; stopOrders != null && i < stopOrders.Count; i++)
             {
@@ -8378,6 +8435,8 @@ namespace OsEngine.Market.Servers.TInvest
 
         private bool CancelStopOrder(Order order, string source = "")
         {
+            DiagLog("(f) CancelStopOrder in", "source=" + source + " " + DiagOrderLine(order));
+
             if (string.IsNullOrEmpty(order.NumberMarket))
             {
                 SendLogMessage(OsLocalization.Market.Label293 + " Пустой биржевой номер заявки, NumberUser: " + order.NumberUser, LogMessageType.Error);
@@ -8398,6 +8457,7 @@ namespace OsEngine.Market.Servers.TInvest
             catch (RpcException ex)
             {
                 string message = GetGRPCErrorMessage(ex);
+                DiagLog("(f) CancelStopOrder rpc error", "NumMarket=" + order.NumberMarket + " err=" + message);
                 SendLogMessage(OsLocalization.Market.Label293 + "\n" + message, LogMessageType.Error);
             }
             catch (Exception exception)
@@ -8426,6 +8486,8 @@ namespace OsEngine.Market.Servers.TInvest
         {
             try
             {
+                DiagLog("(c) GetStopOrderStatus in", "source=" + source + " NumUser=" + order.NumberUser + " NumMarket=" + order.NumberMarket);
+
                 List<StopOrder> stopsFromServer = GetStopOrdersFromServer(order.PortfolioNumber, StopOrderStatusOption.StopOrderStatusAll);
 
                 if (stopsFromServer == null)
@@ -8439,6 +8501,8 @@ namespace OsEngine.Market.Servers.TInvest
                     {
                         StopOrderStatusOption serverStatus = stopsFromServer[i].Status;
                         OrderStateType state = GetStateFromStopOrderStatus(serverStatus);
+
+                        DiagLog("(c) found", "serverStatus=" + serverStatus + " mappedState=" + state + " hasExchangeOrderId=" + stopsFromServer[i].HasExchangeOrderId);
 
                         if (state == OrderStateType.Cancel)
                         {
@@ -8497,6 +8561,8 @@ namespace OsEngine.Market.Servers.TInvest
             {
                 SendLogMessage("Error getting stop order state " + order.SecurityNameCode + " exception: " + ex.ToString(), LogMessageType.System);
             }
+
+            DiagLog("(c) GetStopOrderStatus", "not found on server, return None. NumMarket=" + order.NumberMarket + " source=" + source);
 
             return OrderStateType.None;
         }
