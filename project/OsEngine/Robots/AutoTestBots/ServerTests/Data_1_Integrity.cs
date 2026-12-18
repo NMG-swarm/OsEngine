@@ -88,7 +88,17 @@ namespace OsEngine.Robots.AutoTestBots.ServerTests
 
             if (permission.DataFeedTf1MinuteCanLoad)
             {
-                CheckCandleData(TimeFrame.Min1, security, startTime, endTime);
+                // HTXSpot-class servers trim the answer to the last cap candles, so the
+                // 2-day window is unreachable for Min1 and the check would fail for the
+                // wrong reason. The null branch below stays as is.
+                if (!HistoryWindowReachable(permission, startTime, endTime, 1))
+                {
+                    SetNewServiceInfo(string.Format(Min1WindowUnreachableMark, permission.CandleHistoryMaxCandles));
+                }
+                else
+                {
+                    CheckCandleData(TimeFrame.Min1, security, startTime, endTime);
+                }
             }
             else
             {

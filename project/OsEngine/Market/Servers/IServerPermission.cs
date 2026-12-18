@@ -52,6 +52,17 @@ namespace OsEngine.Market.Servers
 
         }
 
+        // Ceiling of candles that the server returns for any requested window
+        // (HTXSpot kline cap). Non-zero also means that the response ignores the
+        // request window: the server trims the answer to the last N candles.
+        // 0 = no such limit. The request size of a single fetch is computed from
+        // the window and clamped to this ceiling (HTXSpotServer.GetCandles).
+        // Read by WServerTester candle-history skip gates only.
+        int CandleHistoryMaxCandles
+        {
+            get { return 0; }
+        }
+
         #endregion
 
         #region Trade Permissions

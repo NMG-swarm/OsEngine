@@ -1905,6 +1905,46 @@ namespace OsEngine.Robots.AutoTestBots.ServerTests
             price = Math.Round(price / security.PriceStep) * security.PriceStep;
             return Math.Round(price, security.Decimals);
         }
+
+        /// <summary>
+        /// Skip marks for the window-ignoring servers. The spec-mandated substrings
+        /// ("Known limitation:", the cap value) live here, one copy for all sites.
+        /// {0} = the cap value.
+        /// </summary>
+        public const string Min1WindowUnreachableMark =
+            "Min1 skipped. Known limitation: server candle history ignores the request window (cap {0}), requested window unreachable";
+
+        public const string CandleWindowUnreachableReason =
+            "Known limitation: server candle history ignores the request window (cap {0}), 365/730-day windows are unreachable";
+
+        /// <summary>
+        /// Gate seam for candle-history checks: can the server deliver candles for the
+        /// requested window at all. True when there is no server permission, no cap
+        /// (CandleHistoryMaxCandles 0 or below) or the capped response still covers the
+        /// window: required candles = ceil(window / tf), the boundary is inclusive.
+        /// Never writes to the tester report. The formula assumes a 24/7 market; for
+        /// session markets it is optimistic, which is the safe side (fewer skips).
+        /// </summary>
+        public static bool HistoryWindowReachable(IServerPermission permission, DateTime start, DateTime end, int tfMinutes)
+        {
+            if (permission == null ||
+                permission.CandleHistoryMaxCandles <= 0 ||
+                tfMinutes <= 0)
+            {
+                return true;
+            }
+
+            double windowMinutes = (end - start).TotalMinutes;
+
+            if (windowMinutes <= 0)
+            {
+                return true;
+            }
+
+            long neededCandles = (long)Math.Ceiling(windowMinutes / tfMinutes);
+
+            return neededCandles <= permission.CandleHistoryMaxCandles;
+        }
     }
 
     /// <summary>

@@ -41,10 +41,22 @@ namespace OsEngine.Robots.AutoTestBots.ServerTests
                     return;
                 }
 
+                IServerPermission permission = ServerMaster.GetServerPermission(Server.ServerType);
+
+                // A non-zero cap means the server ignores the request window: both
+                // windows here (-365 / -730 days) are unreachable for any timeframe
+                // set, no per-TF arithmetic applies. Single reason line, terminal skip.
+                if (permission != null && permission.CandleHistoryMaxCandles > 0)
+                {
+                    SetTestSkipped(string.Format(CandleWindowUnreachableReason, permission.CandleHistoryMaxCandles));
+                    TestEnded();
+                    return;
+                }
+
                 for (int i = 0; i < securitiesActivated.Count; i++)
                 {
                     SetNewServiceInfo("progress: " + securitiesActivated[i].Name + " / start");
-                    StartTestSecurity(securitiesActivated[i]);
+                    StartTestSecurity(securitiesActivated[i], permission);
                 }
             }
             else
@@ -92,7 +104,7 @@ namespace OsEngine.Robots.AutoTestBots.ServerTests
             return securitiesActivated;
         }
 
-        private void StartTestSecurity(Security security)
+        private void StartTestSecurity(Security security, IServerPermission permission)
         {
             //1.Скачать по N инструментам все имеющиеся свечи за 1 год.Просмотреть входящие в сет данные.Проверить время старта и конца данных.
             //2.Скачать по N инструментам все имеющиеся свечи за ПРОШЛЫЙ год.Просмотреть входящие в сет данные.Проверить время старта и конца данных.
@@ -100,8 +112,6 @@ namespace OsEngine.Robots.AutoTestBots.ServerTests
             DateTime lastMidnightTime = StartDate.Date + new TimeSpan(0, 0, 1, 1); // 1 минута и 1 секунда
 
             SetNewServiceInfo("Security to load: " + security.Name);
-
-            IServerPermission permission = ServerMaster.GetServerPermission(Server.ServerType);
 
             if (permission == null)
             {

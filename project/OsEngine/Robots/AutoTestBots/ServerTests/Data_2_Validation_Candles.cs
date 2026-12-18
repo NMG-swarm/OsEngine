@@ -266,7 +266,16 @@ namespace OsEngine.Robots.AutoTestBots.ServerTests
 
             if (permission.DataFeedTf1MinuteCanLoad)
             {
-                CheckCandleFakeData(TimeFrame.Min1, security, startTime, endTime, startTime, "oldDate", true);
+                // When the server trims the answer to the last cap candles and ignores
+                // the request, a 20-years-back window never lands: Min1 is skipped here.
+                if (!HistoryWindowReachable(permission, startTime, endTime, 1))
+                {
+                    SetNewServiceInfo(string.Format(Min1WindowUnreachableMark, permission.CandleHistoryMaxCandles));
+                }
+                else
+                {
+                    CheckCandleFakeData(TimeFrame.Min1, security, startTime, endTime, startTime, "oldDate", true);
+                }
             }
             if (permission.DataFeedTf2MinuteCanLoad)
             {
@@ -372,8 +381,17 @@ namespace OsEngine.Robots.AutoTestBots.ServerTests
 
             if (permission.DataFeedTf1MinuteCanLoad)
             {
-                List<Candle> candles = GetCandles(TimeFrame.Min1, security, startTime, endTime);
-                ValidateCandles(candles, TimeFrame.Min1);
+                // The OHLC/spacing validation below is only meaningful on an in-window
+                // series; on a trimmed-out answer it would report false greens for Min1.
+                if (!HistoryWindowReachable(permission, startTime, endTime, 1))
+                {
+                    SetNewServiceInfo(string.Format(Min1WindowUnreachableMark, permission.CandleHistoryMaxCandles));
+                }
+                else
+                {
+                    List<Candle> candles = GetCandles(TimeFrame.Min1, security, startTime, endTime);
+                    ValidateCandles(candles, TimeFrame.Min1);
+                }
             }
             if (permission.DataFeedTf2MinuteCanLoad)
             {

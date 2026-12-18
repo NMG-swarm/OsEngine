@@ -108,6 +108,14 @@ namespace OsEngine.Market.Servers.HTX.Spot
             get { return false; }
         }
 
+        // K-line API answers at most 2000 latest candles and trims any wider window
+        // to that ceiling, see HTXSpotServer._limitCandles. Override per the rule:
+        // only servers that ignore the request window carry a non-zero cap.
+        public int CandleHistoryMaxCandles
+        {
+            get { return 2000; }
+        }
+
         #endregion
 
         #region Trade permission
