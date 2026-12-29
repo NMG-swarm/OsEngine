@@ -864,7 +864,11 @@ namespace OsEngine.Market.Servers.BinanceData
             DateTime start = DateTime.MinValue;
             DateTime end = DateTime.MinValue;
 
-            string baseS3Url = "https://s3-ap-northeast-1.amazonaws.com";
+            string baseS3Url = Environment.GetEnvironmentVariable("BDIAG_S3_BASE");
+            if (string.IsNullOrEmpty(baseS3Url))
+            {
+                baseS3Url = "https://s3-ap-northeast-1.amazonaws.com";
+            }
 
             string s3Url = $"/data.binance.vision?delimiter=/&prefix={prefix}";
 
@@ -1102,7 +1106,13 @@ namespace OsEngine.Market.Servers.BinanceData
 
                 RestRequest request = new RestRequest(path, Method.GET);
 
-                RestClient client = new RestClient("https://data.binance.vision");
+                string zipBase = Environment.GetEnvironmentVariable("BDIAG_ZIP_BASE");
+                if (string.IsNullOrEmpty(zipBase))
+                {
+                    zipBase = "https://data.binance.vision";
+                }
+
+                RestClient client = new RestClient(zipBase);
 
                 request.AddHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36");
 
