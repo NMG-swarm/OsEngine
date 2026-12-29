@@ -1135,8 +1135,7 @@ namespace OsEngine.Market.Connectors
 
                     // [1388-DIAG] run header: actual ServerParam10 (_needToUseFullMarketDepth) at first live subscription
                     if (_diag1388HeaderLogged == false
-                        && StartProgram != StartProgram.IsTester
-                        && StartProgram != StartProgram.IsOptimizer)
+                        && StartProgram == StartProgram.IsOsTrader)
                     {
                         _diag1388HeaderLogged = true;
                         SendNewLogMessage("[1388-DIAG] HEADER security=" + SecurityName
