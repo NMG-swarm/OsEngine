@@ -1108,6 +1108,8 @@ namespace OsEngine.Market.Servers.BinanceData
 
                 IRestResponse response = client.Execute(request);
 
+                SendLogMessage($"diag: BinanceData raw status={response.StatusCode} bytes={(response.RawBytes == null ? -1 : response.RawBytes.Length)} err={response.ErrorMessage}", LogMessageType.Error);
+
                 if (response.StatusCode == HttpStatusCode.OK && response.RawBytes != null && response.RawBytes.Length > 0)
                 {
                     using (FileStream fileStream = new FileStream(tempZipPath, FileMode.Create, FileAccess.Write, FileShare.None))
@@ -1140,6 +1142,8 @@ namespace OsEngine.Market.Servers.BinanceData
                 request.AddHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36");
 
                 IRestResponse response = client.Execute(request);
+
+                SendLogMessage($"diag: BinanceData raw status={response.StatusCode} bytes={(response.RawBytes == null ? -1 : response.RawBytes.Length)} err={response.ErrorMessage}", LogMessageType.Error);
 
                 if (response.StatusCode == HttpStatusCode.OK && response.RawBytes != null && response.RawBytes.Length > 0)
                 {
