@@ -87,10 +87,17 @@ namespace OsEngine.Market.Connectors
 
             ActivateSimple(order);
 
+            int diag1388BoardCount = 0;
             lock (_executorLocker)
             {
                 ordersOnBoard.Add(order);
+                diag1388BoardCount = ordersOnBoard.Count;
             }
+
+            // [1388-DIAG] board membership change
+            ServerMaster.SendNewLogMessage("[1388-DIAG] EMU-BOARD add user=" + order.NumberUser
+                + " side=" + order.Side + " type=" + order.TypeOrder + " price=" + order.Price
+                + " n=" + diag1388BoardCount, Logging.LogMessageType.System);
 
             CheckExecution(true, order);
         }
@@ -124,6 +131,7 @@ namespace OsEngine.Market.Connectors
         /// </summary>
         public void OrderCancel(Order order)
         {
+            int diag1388BoardCount = -1;
             lock (_executorLocker)
             {
                 for (int i = 0; i < ordersOnBoard.Count; i++)
@@ -131,9 +139,17 @@ namespace OsEngine.Market.Connectors
                     if (ordersOnBoard[i].NumberUser == order.NumberUser)
                     {
                         ordersOnBoard.RemoveAt(i);
+                        diag1388BoardCount = ordersOnBoard.Count;
                         break;
                     }
                 }
+            }
+
+            if (diag1388BoardCount >= 0)
+            {
+                // [1388-DIAG] board membership change
+                ServerMaster.SendNewLogMessage("[1388-DIAG] EMU-BOARD cancel user=" + order.NumberUser
+                    + " n=" + diag1388BoardCount, Logging.LogMessageType.System);
             }
 
             Order newOrder = new Order();
@@ -190,6 +206,14 @@ namespace OsEngine.Market.Connectors
 
         private void CheckOrders()
         {
+            // [1388-DIAG] one-minute board heartbeat through the 250 ms watcher
+            _diag1388Beat++;
+            if (_diag1388Beat >= 240)
+            {
+                _diag1388Beat = 0;
+                ServerMaster.SendNewLogMessage("[1388-DIAG] EMU-BOARD beat " + DiagBoardDescription(), Logging.LogMessageType.System);
+            }
+
             while (_ordersToSend.IsEmpty == false)
             {
                 Order order;
@@ -362,6 +386,11 @@ namespace OsEngine.Market.Connectors
 
         private void ExecuteSimple(Order order, decimal price)
         {
+            // [1388-DIAG] every emulator fill
+            ServerMaster.SendNewLogMessage("[1388-DIAG] EXEC-FILL user=" + order.NumberUser
+                + " side=" + order.Side + " type=" + order.TypeOrder
+                + " orderPrice=" + order.Price + " fillPrice=" + price, Logging.LogMessageType.System);
+
             Order newOrder = new Order();
             newOrder.NumberMarket = order.NumberMarket;
             newOrder.NumberUser = order.NumberUser;
@@ -503,6 +532,71 @@ namespace OsEngine.Market.Connectors
         private decimal _bestSell;
 
         private DateTime _serverTime;
+
+        #region [1388-DIAG] temporary diagnostics, not for PR
+
+        private int _diag1388Beat;
+
+        public string DiagBoardDescription()
+        {
+            try
+            {
+                lock (_executorLocker)
+                {
+                    System.Text.StringBuilder sb = new System.Text.StringBuilder();
+                    sb.Append("n=").Append(ordersOnBoard.Count);
+                    for (int i = 0; i < ordersOnBoard.Count && i < 15; i++)
+                    {
+                        Order o = ordersOnBoard[i];
+                        sb.Append(' ')
+                            .Append(o.Side == Side.Buy ? "B" : "S")
+                            .Append(o.TypeOrder == OrderPriceType.Limit ? "L" : "M")
+                            .Append('@').Append(o.Price);
+                    }
+                    sb.Append(" emu=(").Append(_bestSell).Append(',').Append(_bestBuy).Append(')');
+                    return sb.ToString();
+                }
+            }
+            catch (Exception error)
+            {
+                ServerMaster.SendNewLogMessage(error.ToString(), Logging.LogMessageType.Error);
+                return "n=?";
+            }
+        }
+
+        public bool DiagPriceCrossesBoard(decimal price)
+        {
+            try
+            {
+                lock (_executorLocker)
+                {
+                    for (int i = 0; i < ordersOnBoard.Count; i++)
+                    {
+                        Order o = ordersOnBoard[i];
+                        if (o.TypeOrder != OrderPriceType.Limit)
+                        {
+                            continue;
+                        }
+                        if (o.Side == Side.Buy && price >= o.Price)
+                        {
+                            return true;
+                        }
+                        if (o.Side == Side.Sell && price <= o.Price)
+                        {
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+            }
+            catch (Exception error)
+            {
+                ServerMaster.SendNewLogMessage(error.ToString(), Logging.LogMessageType.Error);
+                return false;
+            }
+        }
+
+        #endregion
 
         #endregion
 

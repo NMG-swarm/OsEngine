@@ -888,6 +888,16 @@ namespace OsEngine.Market.Connectors
                 _bestAsk = 0;
                 _bestBid = 0;
 
+                // [1388-DIAG] reconnect boundary: cache is zeroed here, feed sampling restarts, ServerParam10 re-stated
+                _diag1388FeedLogged = 0;
+                _diag1388FeedSeen = 0;
+                _diag1388DepthLogged = 0;
+                _diag1388DepthSeen = 0;
+                _diag1388TickLogged = 0;
+                _diag1388TickSeen = 0;
+                SendNewLogMessage("[1388-DIAG] RECONNECT security=" + SecurityName
+                    + " cache=(0,0) ServerParam10=" + Diag1388ServerParam10(), LogMessageType.System);
+
                 if (ConnectorStartedReconnectEvent != null)
                 {
                     ConnectorStartedReconnectEvent(SecurityName, TimeFrame, TimeFrameTimeSpan, PortfolioName, ServerFullName);
@@ -1121,6 +1131,17 @@ namespace OsEngine.Market.Connectors
                     if (stat != ServerConnectStatus.Connect)
                     {
                         continue;
+                    }
+
+                    // [1388-DIAG] run header: actual ServerParam10 (_needToUseFullMarketDepth) at first live subscription
+                    if (_diag1388HeaderLogged == false
+                        && StartProgram != StartProgram.IsTester
+                        && StartProgram != StartProgram.IsOptimizer)
+                    {
+                        _diag1388HeaderLogged = true;
+                        SendNewLogMessage("[1388-DIAG] HEADER security=" + SecurityName
+                            + " server=" + ServerType + " ServerParam10=" + Diag1388ServerParam10()
+                            + " (False = BidAsk-only regime, R2 precondition for the stuck-cache branch)", LogMessageType.System);
                     }
 
                     SubscribeOnServer(_myServer);
@@ -1538,6 +1559,50 @@ namespace OsEngine.Market.Connectors
             return name;
         }
 
+        #region [1388-DIAG] temporary diagnostics, not for PR
+
+        private int _diag1388FeedLogged;
+        private long _diag1388FeedSeen;
+        private int _diag1388NameGateLogged;
+        private long _diag1388NameGateSeen;
+        private int _diag1388DepthLogged;
+        private long _diag1388DepthSeen;
+        private int _diag1388TickLogged;
+        private long _diag1388TickSeen;
+        private bool _diag1388HeaderLogged;
+
+        private static bool Diag1388Pass(ref int logged, ref long seen, int firstN)
+        {
+            seen++;
+            if (logged < firstN)
+            {
+                logged++;
+                return true;
+            }
+            return seen % 100 == 0;
+        }
+
+        private string Diag1388ServerParam10()
+        {
+            IServer server = _myServer;
+
+            if (server == null)
+            {
+                return "unknown";
+            }
+
+            AServer aServer = server as AServer;
+
+            if (aServer == null)
+            {
+                return "not-AServer";
+            }
+
+            return aServer._needToUseFullMarketDepth.Value.ToString();
+        }
+
+        #endregion
+
         /// <summary>
         /// incoming best bid with ask
         /// </summary>
@@ -1551,6 +1616,12 @@ namespace OsEngine.Market.Connectors
                 {
                     if (security.Name != _securityName)
                     {
+                        // [1388-DIAG] name-gate drop hides one-sided events too; sampled so a drop storm stays quiet
+                        if (Diag1388Pass(ref _diag1388NameGateLogged, ref _diag1388NameGateSeen, 5))
+                        {
+                            SendNewLogMessage("[1388-DIAG] BIDASK-IN decision=NAME-GATE event=" + security.Name
+                                + " config=" + _securityName, LogMessageType.System);
+                        }
                         return;
                     }
                 }
@@ -1578,6 +1649,23 @@ namespace OsEngine.Market.Connectors
                 {
                     _bestBid = bestBid;
                     _bestAsk = bestAsk;
+                }
+
+                // [1388-DIAG] first 20 events after each Reconnect, then 1/100
+                string diag1388Decision = bestBid == 0 && bestAsk == 0 ? "ZERO-SKIP"
+                    : bestBid == 0 || bestAsk == 0 ? "ONE-SIDED-DROP"
+                    : "PAIR-UPD";
+                string diag1388Feed = "no";
+                if (StartProgram == StartProgram.IsOsTrader && (EmulatorIsOn || ServerType == ServerType.Finam))
+                {
+                    diag1388Feed = _emulator == null ? "emu-null" : "emu(" + _bestBid + "," + _bestAsk + ")";
+                }
+                if (Diag1388Pass(ref _diag1388FeedLogged, ref _diag1388FeedSeen, 20))
+                {
+                    SendNewLogMessage("[1388-DIAG] BIDASK-IN raw=(" + bestBid + "," + bestAsk + ")"
+                        + " cache=(" + _bestBid + "," + _bestAsk + ")"
+                        + " decision=" + diag1388Decision + " feed=" + diag1388Feed
+                        + " seen=" + _diag1388FeedSeen, LogMessageType.System);
                 }
 
                 if (StartProgram == StartProgram.IsOsTrader)
@@ -1650,6 +1738,16 @@ namespace OsEngine.Market.Connectors
                     }
                 }
 
+                // [1388-DIAG] depth feed alive only while ServerParam10=true; expected 0 lines on RED
+                if (Diag1388Pass(ref _diag1388DepthLogged, ref _diag1388DepthSeen, 5))
+                {
+                    SendNewLogMessage("[1388-DIAG] DEPTH-FEED bids=" + (marketDepth.Bids == null ? -1 : marketDepth.Bids.Count)
+                        + " asks=" + (marketDepth.Asks == null ? -1 : marketDepth.Asks.Count)
+                        + " best=(" + bestBid + "," + bestAsk + ")"
+                        + " cache=(" + _bestBid + "," + _bestAsk + ")"
+                        + " emu=" + EmulatorIsOn + " seen=" + _diag1388DepthSeen, LogMessageType.System);
+                }
+
                 if (bestAsk != 0)
                 {
                     _bestAsk = bestAsk;
@@ -1677,6 +1775,18 @@ namespace OsEngine.Market.Connectors
 
             try
             {
+                // [1388-DIAG] trade feed = crossing evidence for paper limit orders on the emulator board
+                OrderExecutionEmulator diag1388Emu = _emulator;
+                bool diag1388Cross = diag1388Emu != null && diag1388Emu.DiagPriceCrossesBoard(trade.Price);
+                bool diag1388TickPass = Diag1388Pass(ref _diag1388TickLogged, ref _diag1388TickSeen, 20);
+                if (diag1388Cross || diag1388TickPass)
+                {
+                    SendNewLogMessage("[1388-DIAG] TICK-CHECK" + (diag1388Cross ? " CROSS" : "")
+                        + " price=" + trade.Price
+                        + (diag1388Emu == null ? " emu=null" : " " + diag1388Emu.DiagBoardDescription())
+                        + " seen=" + _diag1388TickSeen, LogMessageType.System);
+                }
+
                 if (TickChangeEvent != null && EventsIsOn == true)
                 {
                     TickChangeEvent(trade);
@@ -2250,6 +2360,13 @@ namespace OsEngine.Market.Connectors
             if(EmulatorIsOn == false)
             {
                 return;
+            }
+
+            // [1388-DIAG] tick-to-execution path liveness probe
+            if (Diag1388Pass(ref _diag1388TickLogged, ref _diag1388TickSeen, 20))
+            {
+                SendNewLogMessage("[1388-DIAG] TICK-CHECK-EXEC price=" + price
+                    + " " + (_emulator == null ? "emu=null" : _emulator.DiagBoardDescription()), LogMessageType.System);
             }
 
             _emulator.ProcessBidAsk(price, price);
