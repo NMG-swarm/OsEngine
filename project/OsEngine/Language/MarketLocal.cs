@@ -2279,6 +2279,10 @@ namespace OsEngine.Language
          "Eng:Once a year a tax is charged on the profit of closed positions. Dividend payments and tax positions are excluded from the base, margin fees reduce it. The rate is set for each year in the table. Commodity futures are taxed separately._" +
          "Ru:Раз в год списывается налог с прибыли закрытых позиций. Дивидендные выплаты и позиции налога исключаются из базы, расходы на маржу её уменьшают. Ставка задаётся для каждого года в таблице. Товарные фьючерсы облагаются отдельно._");
 
+        public string LabelHelpPortfolio => OsLocalization.ConvertToLocString(
+         "Eng: This chart shows only the realized cash. A point is added when a position closes, the result counts net of commissions. Dividends, daily margin fees, yearly tax and funding accruals are included too. Floating result of open positions is not included, so the chart does not move with prices of open positions. Margin is not blocked, only the margin fee is charged. For the full equity curve with floating profit and loss open the robot journal, tab Equity, regime A B S O L U T E. _" +
+         "Ru: Здесь показана только реализованная касса. Точка добавляется при закрытии позиции, результат учитывается за вычетом комиссий. Также учитываются дивиденды, ежедневная комиссия за маржу, годовой налог и начисления фандинга. Плавающий результат открытых позиций не входит, поэтому график не двигается от цен по открытым позициям. Маржа не блокируется, учитывается только комиссия за неё. Полную кривую с плавающим результатом смотрите в журнале робота, вкладка «Эквити», режим «А Б С О Л Ю Т»._");
+
         public string LabelAcceptRemoveClearing => OsLocalization.ConvertToLocString(
          "Eng:Are you sure you want to remove the clearing?_" +
          "Ru:Вы уверены, что хотите удалить время отзыва ордеров?_");

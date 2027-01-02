@@ -237,6 +237,7 @@ namespace OsEngine.Market.Servers.Tester
             ButtonHelpMargin.Click += ButtonHelpMargin_Click;
             ButtonHelpTaxes.Click += ButtonHelpTaxes_Click;
             ButtonHelpDataType.Click += ButtonHelpDataType_Click;
+            ButtonHelpPortfolio.Click += ButtonHelpPortfolio_Click;
 
             // data for test
 
@@ -448,6 +449,7 @@ namespace OsEngine.Market.Servers.Tester
                 ButtonHelpMargin.Click -= ButtonHelpMargin_Click;
                 ButtonHelpTaxes.Click -= ButtonHelpTaxes_Click;
                 ButtonHelpDataType.Click -= ButtonHelpDataType_Click;
+                ButtonHelpPortfolio.Click -= ButtonHelpPortfolio_Click;
                 CheckBoxSlippageLimitOff.Checked -= CheckBoxSlippageLimitOff_Checked;
                 CheckBoxSlippageLimitOn.Checked -= CheckBoxSlippageLimitOn_Checked;
                 CheckBoxSlippageStopOff.Checked -= CheckBoxSlippageStopOff_Checked;
@@ -3672,6 +3674,19 @@ namespace OsEngine.Market.Servers.Tester
             try
             {
                 CustomMessageBoxUi boxUi = new CustomMessageBoxUi(OsLocalization.Market.LabelHelpTaxes);
+                boxUi.ShowDialog();
+            }
+            catch (Exception ex)
+            {
+                ServerMaster.SendNewLogMessage(ex.ToString(), LogMessageType.Error);
+            }
+        }
+
+        private void ButtonHelpPortfolio_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                CustomMessageBoxUi boxUi = new CustomMessageBoxUi(OsLocalization.Market.LabelHelpPortfolio);
                 boxUi.ShowDialog();
             }
             catch (Exception ex)
